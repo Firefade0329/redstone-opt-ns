@@ -43,28 +43,35 @@ class LayoutGrower:
     name: str = "grown"
     #: seconds for one window, and how long to wait for a better one after a success
     step_time: float = 5.0
-    patience: float = 1.0
-    #: windows without progress until steps back are allowed, and until the best layout so far is taken up again
+    patience: float = 2.0
+    #: windows without progress until steps back are allowed, until the best layout so far is taken up again, and
+    #: until everything starts anew
     stuck: int = 12
-    restart: int = 60
+    restart: int = 40
+    give_up: int = 130
     log: Callable[[str], None] | None = None
     steps: int = field(default=0, init=False)
-    #: connections that the best layout lacks
-    missing: int = field(default=0, init=False)
+    #: connections that the best layout so far lacks; -1 before there is any
+    missing: int = field(default=-1, init=False)
 
     def run(self, seconds: float) -> Found | None:
         """A complete layout, or ``None`` when the time is up."""
-        t0 = time.monotonic()
-        rng = random.Random(self.seed)
+        t0, rng = time.monotonic(), random.Random(self.seed)
         cells = list(product(*map(range, self.dims)))
-        cur = self._start(rng, cells, t0 + seconds)
-        if cur is None:
+        while time.monotonic() < t0 + seconds:
+            if found := self._attempt(rng, cells, t0, t0 + seconds):
+                return found
+        return None
+
+    def _attempt(self, rng: random.Random, cells: Sequence[Coord], t0: float, end: float) -> Found | None:
+        best = cur = self._start(rng, cells, end)
+        if cur is None or best is None:
             return None
-        best, last_gain = cur, 0
         self._tell(t0, cur)
-        while cur.missing and time.monotonic() - t0 < seconds:
+        gain = retry = self.steps  # the last new best layout, and the last return to it
+        while cur.missing and time.monotonic() < end and self.steps - gain < self.give_up:
             self.steps += 1
-            idle = self.steps - last_gain
+            idle = self.steps - max(gain, retry)
             back = idle > self.stuck and rng.random() < .5
             new = self._window(cur, rng, cells, back, 2 if idle > 2 * self.stuck else 1)
             if new and (new.cost <= cur.cost or back and new.cost <= best.cost + 28):
@@ -72,13 +79,13 @@ class LayoutGrower:
                 if cur.cost < best.cost:
                     if len(cur.missing) < len(best.missing):
                         self._tell(t0, cur)
-                    best, last_gain = cur, self.steps
+                    best, gain = cur, self.steps
             elif idle > self.restart:
-                cur, last_gain = best, self.steps
-        self.missing = len(best.missing)
+                cur, retry = best, self.steps
         return None if cur.missing else cur.layout
 
     def _tell(self, t0: float, s: _State) -> None:
+        self.missing = len(s.missing) if self.missing < 0 else min(self.missing, len(s.missing))
         if self.log:
             self.log(f"{time.monotonic() - t0:.0f} s, window {self.steps}: {len(s.missing)} connections missing")
 
@@ -145,7 +152,7 @@ class LayoutGrower:
 
         keep = [None if cur.cells[i] in free else cur.cells[i] for i in range(n)]
         return self._solve([movable(p) for p in self.inputs], [movable(p) for p in self.outputs], dom, keep, rng,
-                           more * self.step_time, None if back else layout)
+                           more * self.step_time, None if back else cur)
 
     def _corridor(self, a: Coord, b: Coord, rng: random.Random, cells: Sequence[Coord]) -> set[Coord]:
         """Everything next to a random staircase from one cell to the other."""
@@ -169,9 +176,10 @@ class LayoutGrower:
         return free
 
     def _solve(self, ins: Sequence[InPort], outs: Sequence[OutPort], dom: Mapping[Coord, list[BlockState]],
-               near: Sequence[Coord | None], rng: random.Random, seconds: float, hint: Found | None = None
+               near: Sequence[Coord | None], rng: random.Random, seconds: float, start: _State | None = None
                ) -> _State | None:
         _, found, stats = route(self.net, self.dims, ins, outs, self.tiling, link=self.link, exact=self.exact,
-                                partial=True, domains=dom, near=near, radius=0, hint=hint, time_limit=seconds,
+                                partial=True, domains=dom, near=near, radius=0, time_limit=seconds,
+                                hint=start and start.layout, hint_cells=start and start.cells,
                                 patience=self.patience, seed=rng.randrange(10 ** 6), name=self.name)
         return _State(found, stats["cost"], stats["missing"], stats["cells"]) if found else None

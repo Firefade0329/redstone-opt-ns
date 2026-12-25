@@ -18,6 +18,7 @@ hangs at) blocks of its own copy, and reads blocks of its own copy only.
 """
 from __future__ import annotations
 
+import random
 import threading
 import time
 from collections import defaultdict
@@ -139,12 +140,12 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
           tiling: Mapping[str, Any] | None = None, *, link: tuple[str, str] | None = None, exact: bool = False,
           orders: Sequence[Order] = (), max_run: int = 9,
           domains: Mapping[Coord, Iterable[BlockState]] | None = None,
-          near: Sequence[Coord | None] | None = None, radius: int = 1, hint: Found | None = None, partial: bool = False,
-          patience: float | None = None,
+          near: Sequence[Coord | None] | None = None, radius: int = 1, hint: Found | None = None,
+          hint_cells: Mapping[int, Coord] | None = None, partial: bool = False, patience: float | None = None,
           time_limit: float = 60.0, workers: int = 1, seed: int = 0, params: Mapping[str, Any] | None = None,
           name: str = "routed") -> tuple[str, Found | None, dict[str, Any]]:
     """(status, layout, statistics). ``near`` keeps a part within ``radius`` steps per axis of its cell
-    there (``None``: anywhere).
+    there (``None``: anywhere). The search starts from ``hint``, with the parts in ``hint_cells``.
 
     With ``partial=True`` wanted connections may be missing (nothing unwanted may appear): the solver then looks
     for as many as possible with as few blocks as possible, and ``missing`` in the statistics lists the rest;
@@ -589,11 +590,16 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
             for (v, d), a in spots.items():
                 if not isinstance(a, bool):
                     q = hint.circuit.get(v)
-                    b.m.add_hint(a, q.block_type is kinds[i] and q.direction is d)
+                    b.m.add_hint(a, q.block_type is kinds[i] and q.direction is d
+                                 and (hint_cells is None or hint_cells[i] == v))
 
     if partial:
-        blocks_used = sum(a for table in wire.values() for a in table.values() if not isinstance(a, bool))
-        b.m.minimize(20 * sum(lacks.values()) + blocks_used)          # fixed blocks are left out here
+        # slightly random prices, so that a search without progress at least ends in another layout; fixed blocks
+        # are left out here
+        rng = random.Random(seed)
+        prices = [(a, rng.randint(95, 105)) for table in wire.values() for a in table.values()]
+        prices += [(a, rng.randint(0, 40)) for spots in put for a in spots.values()]
+        b.m.minimize(2000 * sum(lacks.values()) + sum(x * a for a, x in prices if not isinstance(a, bool)))
 
     # -- solve ----------------------------------------------------------------------------------------------
     solver = cp_model.CpSolver()
@@ -605,9 +611,20 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     for k, x in (params or {}).items():
         setattr(solver.parameters, k, x)
     build = time.monotonic() - t0
+    if hint and partial:
+        # the blocks alone do not make a solution; find the labels that go with them, so that the search starts there
+        solver.parameters.fix_variables_to_their_hinted_value = True
+        if solver.solve(b.m) in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            full = [solver.value(b.m.get_int_var_from_proto_index(i)) for i in range(len(b.m.proto.variables))]
+            b.m.clear_hints()
+            for i, x in enumerate(full):
+                b.m.add_hint(b.m.get_int_var_from_proto_index(i), x)
+        solver.parameters.fix_variables_to_their_hinted_value = False
+        solver.parameters.max_time_in_seconds = max(0.1, time_limit - (time.monotonic() - t0 - build))
+    warm = time.monotonic() - t0 - build
     status = solver.solve(b.m, _Patience(patience) if patience else None)
     stats = {"variables": len(b.m.proto.variables), "constraints": len(b.m.proto.constraints),
-             "conflicts": solver.num_conflicts, "build_s": round(build, 2), "wall_s": round(time.monotonic() - t0, 2)}
+             "conflicts": solver.num_conflicts, "build_s": round(build, 2), "warm_s": round(warm, 2), "wall_s": round(time.monotonic() - t0, 2)}
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return solver.status_name(status), None, stats
 

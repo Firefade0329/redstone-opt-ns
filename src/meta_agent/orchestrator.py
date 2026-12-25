@@ -880,7 +880,8 @@ class Orchestrator:
                 texts = [self._admit(f, box, tiling, v, entry.origin, rec)]
                 texts += self._tighten(f, box, tiling, entry.net, entry.origin, rec, max(30.0, end - time.monotonic()))
                 return f"{where}: " + "; ".join(texts)
-        return f"{where}: no complete layout; the best one lacks {min(gaps)} connections"
+        low = min((g for g in gaps if g > 0), default=0)
+        return f"{where}: no complete layout" + (f"; the best one lacks {low} connections" if low else "")
 
     @staticmethod
     def _rank(pool: Sequence[Known], notes: Sequence[str]) -> float | None:

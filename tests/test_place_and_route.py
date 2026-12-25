@@ -19,6 +19,7 @@ from src.physics.rules import PlacementError
 from src.solver.anneal import Found, InPort, OutPort
 from src.solver.cpsat_layout import LayoutCompressor, embed
 from src.solver.cpsat_route import route
+from src.solver.grow import LayoutGrower
 from src.solver.place_route import Netlist, loss_ranges, repeater_variants, search_netlists
 
 ROOT = Path(__file__).parents[1]
@@ -208,3 +209,15 @@ def test_missing_connections_are_counted_when_a_layout_is_partial():
     assert status in ("OPTIMAL", "FEASIBLE") and found and stats["missing"] == []
     status, found, stats = route(INVERTERS, (1, 2, 3), *ports, partial=True, time_limit=20)
     assert found and 0 < len(stats["missing"]) <= 3
+
+
+def test_layouts_grow_connection_by_connection():
+    """Nothing is known but the network; every step leaves a layout that lacks connections and has no wrong ones."""
+    task, net, _, _ = published("ripple_counter_slice_v36_t8_n5")
+    box, tiling, seen = (5, 4, 5), {"kind": "shift", "pitch": 5, "dy": 0, "dz": 0}, []
+    grower = LayoutGrower(net, box, task.in_ports(box, tiling), task.out_ports(box, tiling), tiling, link=task.link,
+                          seed=1, log=lambda line: seen.append(int(line.split()[-3])))
+    f = grower.run(100)
+    assert f and grower.missing == 0 and seen == sorted(seen, reverse=True) and seen[0] > 5 and seen[-1] == 0
+    v = task.verify(f, box, tiling)
+    assert v.ok, v.reason
