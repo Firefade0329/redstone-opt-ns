@@ -20,6 +20,7 @@ import z3
 
 from ..core.circuit import Circuit
 from ..core.spec import CircuitSpec, FSMSpec, PhysicsConfig, PortSpec
+from ..physics.rules import Netlist
 from ..physics.simulator import StaticRedstoneSimulator
 from .explicit import CState, flatten, load_state, state_of
 from .z3_equiv import (BURNOUT_ASSUMPTION, RACE_ASSUMPTION, Bool, Counterexample, Level, Obligations,
@@ -178,12 +179,16 @@ class Lemma:
 
 
 class ClosureProver:
-    def __init__(self, circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec],
+    """``circuit`` may also be a compiled netlist, i.e. a network without a layout; of the ports only the names and
+    domains count then."""
+
+    def __init__(self, circuit: Circuit | Netlist, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec],
                  expect: Callable[[Key], Mapping[str, int]], physics: PhysicsConfig | None = None,
                  timeout_s: float = 120.0, prepare: Prepare = ()) -> None:
         self.circuit, self.inputs, self.outputs = circuit, list(inputs), list(outputs)
         self.physics, self.timeout_s = physics, timeout_s
-        self.sim = StaticRedstoneSimulator(circuit, inputs, outputs, physics)
+        self.name = circuit.name if isinstance(circuit, Circuit) else "network"
+        self.sim = self.simulator()
         self.net = flatten(self.sim.net)
         self.sym = SymCircuit(self.net)
         self.expect = expect
@@ -191,6 +196,11 @@ class ClosureProver:
         self.dom = {p.name: p.domain for p in outputs}
 
     # -- simulation -------------------------------------------------------------------------------
+    def simulator(self, order: str = "fifo", seed: int = 0) -> StaticRedstoneSimulator:
+        if not isinstance(self.circuit, Circuit):
+            return StaticRedstoneSimulator.from_netlist(self.circuit, order, seed)
+        return StaticRedstoneSimulator(self.circuit, self.inputs, self.outputs, self.physics, order, seed)
+
     def vec(self, levels: Mapping[str, int]) -> tuple[int, ...]:
         return tuple(int(levels.get(p, 0)) for p in self.net.ports)
 
@@ -221,7 +231,7 @@ class ClosureProver:
     def check_table(self, table: StateTable) -> ProofResult:
         """Every entry rests and shows the right output (plain evaluation, no solver needed)."""
         t0 = time.perf_counter()
-        r = ProofResult("proved", f"{self.circuit.name}: table '{table.name}' ({len(table)} states) rests with the "
+        r = ProofResult("proved", f"{self.name}: table '{table.name}' ({len(table)} states) rests with the "
                         "right outputs", "evaluation")
         for key, states in table.entries.items():
             ports = table.ports(key)
@@ -236,9 +246,18 @@ class ClosureProver:
         return r
 
     def prove(self, lem: Lemma) -> ProofResult:
+        r = self._prove(lem, SymCircuit(self.net))
+        if r.status == "unknown" and r.counterexample and r.counterexample.violated.startswith("race"):
+            sym = SymCircuit(self.net)
+            sym.any_order()
+            again = self._prove(lem, sym)
+            again.wall_time_s += r.wall_time_s
+            return r if again.status == "unknown" else again
+        return r
+
+    def _prove(self, lem: Lemma, sym: SymCircuit) -> ProofResult:
         t0 = time.perf_counter()
-        sym = self.sym
-        res = ProofResult("unknown", f"{self.circuit.name}: {lem.name}", "z3/symbolic execution",
+        res = ProofResult("unknown", f"{self.name}: {lem.name}", "z3/symbolic execution",
                           [RACE_ASSUMPTION, BURNOUT_ASSUMPTION])
         st, dom = lem.start.start(sym, lem.start_key, lem.wave(0))
         start = st
@@ -288,8 +307,7 @@ class ClosureProver:
     def _replay(self, cex: Counterexample, seeds: int = 80) -> bool:
         """True if some update order misses the expected outputs."""
         for seed in range(-1, seeds):
-            sim = StaticRedstoneSimulator(self.circuit, self.inputs, self.outputs, self.physics,
-                                          "fifo" if seed < 0 else "random", seed)
+            sim = self.simulator("fifo" if seed < 0 else "random", seed)
             load_state(sim, cex.start, cex.start_inputs)
             got: dict[str, int] = {}
             for k in range(cex.check_at):
@@ -324,7 +342,7 @@ class PulseEdge:
     high: int = 15
 
 
-def prove_pulse_machine(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec],
+def prove_pulse_machine(circuit: Circuit | Netlist, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec],
                         state_outputs: Sequence[Mapping[str, int]], edges: Sequence[PulseEdge], settle_gt: int,
                         hold: Mapping[str, int] | None = None, unbounded: bool = True,
                         physics: PhysicsConfig | None = None, timeout_s: float = 120.0,
@@ -337,8 +355,8 @@ def prove_pulse_machine(circuit: Circuit, inputs: Sequence[PortSpec], outputs: S
     high at the longest width, which extends the result to all longer pulses.
     """
     t0 = time.perf_counter()
-    prop = f"{circuit.name}: {len(state_outputs)}-state machine closed under input pulses"
     pr = ClosureProver(circuit, inputs, outputs, lambda k: state_outputs[k[0]], physics, timeout_s, prepare)
+    prop = f"{pr.name}: {len(state_outputs)}-state machine closed under input pulses"
     low = pr.vec(hold or {})
     table = StateTable("rest", lambda k: low)
     s = pr.power_up(low)
@@ -360,16 +378,16 @@ def prove_pulse_machine(circuit: Circuit, inputs: Sequence[PortSpec], outputs: S
                     continue
                 high = pr.vec({**(hold or {}), e.port: e.high})
                 for w in sorted({e.widths[0], e.widths[1]}):
-                    end = pr.play(state, low, [(high, w), (low, settle_gt + 1)])
+                    end = pr.play(state, low, [(high, w), (low, settle_gt)])
                     out = pr.read(end, low)
                     if any(end[1]) or not pr.output_ok(out, state_outputs[e.dest]):
                         problem = (f"state {a}, pulse of {w} gt on {e.port}: outputs {out} "
                                    f"{'(still switching) ' if any(end[1]) else ''}instead of "
                                    f"{dict(state_outputs[e.dest])} after {settle_gt} gt")
                         cex = Counterexample("simulation", {"q": a, "w": w}, state, low,
-                                             {p: [high[i]] * w + [low[i]] * (settle_gt + 1)
+                                             {p: [high[i]] * w + [low[i]] * (settle_gt)
                                               for i, p in enumerate(pr.net.ports)},
-                                             dict(state_outputs[e.dest]), w + settle_gt + 1, True, out, -1)
+                                             dict(state_outputs[e.dest]), w + settle_gt, True, out, -1)
                         break
                     if (e.dest,) not in table.entries:
                         table.add((e.dest,), end)
@@ -399,8 +417,8 @@ def prove_pulse_machine(circuit: Circuit, inputs: Sequence[PortSpec], outputs: S
         high = pr.vec({**(hold or {}), port: level})
         sources = StateTable("rest", table.ports, {(e.source,): table.entries[(e.source,)] for e in es})
         lem = Lemma(f"pulse on {port}, {lo}..{hi} gt wide, settled {settle_gt} gt after it", sources, (q,),
-                    _pulse(low, high, w), table, (dest,), hi + 1 + settle_gt,
-                    lambda t, w=w: w.equals(t - 1 - settle_gt), [q], [w])
+                    _pulse(low, high, w), table, (dest,), hi + settle_gt,
+                    lambda t, w=w: w.equals(t - settle_gt), [q], [w])
         parts.append(pr.prove(lem))
         if unbounded and parts[-1].ok:
             if _rests_while_high(pr, sources, q, low, high, hi):
@@ -421,8 +439,8 @@ def _rests_while_high(pr: ClosureProver, sources: StateTable, q, low, high, hi: 
     return ob.solve(pr.timeout_s)[0] == "unsat"
 
 
-def prove_toggle(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], clk: str, out: str,
-                 widths: tuple[int, int] = (4, 20), settle_gt: int = 16, **kw) -> ProofResult:
+def prove_toggle(circuit: Circuit | Netlist, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], clk: str,
+                 out: str, widths: tuple[int, int] = (4, 20), settle_gt: int = 16, **kw) -> ProofResult:
     """T flip-flop: every clock pulse inverts ``out``."""
     return prove_pulse_machine(circuit, inputs, outputs, [{out: 0}, {out: 15}],
                                [PulseEdge(0, 1, clk, widths), PulseEdge(1, 0, clk, widths)], settle_gt, **kw)
@@ -451,8 +469,8 @@ def prove_fsm(circuit: Circuit, spec: CircuitSpec, unbounded: bool = True, timeo
 # ------------------------------------------------------------------------------------------------
 # data + enable memory
 # ------------------------------------------------------------------------------------------------
-def prove_latch(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], data: str, enable: str,
-                out: str, widths: tuple[int, int] = (4, 20), settle_gt: int = 16, write_level: int = 15,
+def prove_latch(circuit: Circuit | Netlist, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], data: str,
+                enable: str, out: str, widths: tuple[int, int] = (4, 20), settle_gt: int = 16, write_level: int = 15,
                 idle_level: int = 0, levels: Sequence[int] = tuple(range(16)), unbounded: bool = True,
                 physics: PhysicsConfig | None = None, timeout_s: float = 300.0,
                 prepare: Prepare = ()) -> ProofResult:
@@ -462,8 +480,8 @@ def prove_latch(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[
     ``levels`` restricts the data alphabet, e.g. ``(0, 15)`` for a binary D latch.
     """
     t0 = time.perf_counter()
-    prop = f"{circuit.name}: stores {len(levels)} levels, closed under writes and data changes"
     pr = ClosureProver(circuit, inputs, outputs, lambda k: {out: k[0]}, physics, timeout_s, prepare)
+    prop = f"{pr.name}: stores {len(levels)} levels, closed under writes and data changes"
 
     def idle(d: Level) -> list[Level]:
         return [d if p == data else idle_level if p == enable else 0 for p in pr.net.ports]
@@ -477,8 +495,8 @@ def prove_latch(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[
         return _failed(prop, "never settles after power-up; it may need a reset, see 'prepare'", t0)
     prev = idle(levels[0])
     for q in levels:
-        before = pr.play(s, prev, [(idle(q), settle_gt + 1)])
-        s = pr.play(before, idle(q), [(write(q), widths[0]), (idle(q), settle_gt + 1)])
+        before = pr.play(s, prev, [(idle(q), settle_gt)])
+        s = pr.play(before, idle(q), [(write(q), widths[0]), (idle(q), settle_gt)])
         prev = idle(q)
         got = pr.read(s, prev)
         if any(s[1]) or not pr.output_ok(got, {out: q}):
@@ -486,20 +504,20 @@ def prove_latch(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[
                         f"{' (still switching)' if any(s[1]) else ''} after {settle_gt} gt", t0)
             r.counterexample = Counterexample(
                 "simulation", {"d": q, "w": widths[0]}, before, tuple(prev),
-                {p: [write(q)[i]] * widths[0] + [idle(q)[i]] * (settle_gt + 1) for i, p in enumerate(pr.net.ports)},
-                {out: q}, widths[0] + settle_gt + 1, True, got, -1)
+                {p: [write(q)[i]] * widths[0] + [idle(q)[i]] * (settle_gt) for i, p in enumerate(pr.net.ports)},
+                {out: q}, widths[0] + settle_gt, True, got, -1)
             return r
         for d in levels:
-            sd = s if d == q else pr.play(s, idle(q), [(idle(d), settle_gt + 1)])
+            sd = s if d == q else pr.play(s, idle(q), [(idle(d), settle_gt)])
             table.add((q, d), sd)
     parts = [pr.check_table(table)]
     if parts[0].ok:
         q, d, d1 = level_var("q"), level_var("d"), level_var("d_new")
         move = Lemma("data changes while idle", table, (q, d), lambda t: idle(d1 if t else d), table, (q, d1),
-                     settle_gt + 1, lambda t: t == settle_gt + 1, [q, d, d1], where=[table.in_domain((q, d1))])
+                     settle_gt, lambda t: t == settle_gt, [q, d, d1], where=[table.in_domain((q, d1))])
         w = Time("w", *widths)
         store = Lemma(f"enable pulse {widths[0]}..{widths[1]} gt", table, (q, d), _pulse(idle(d), write(d), w),
-                      table, (d, d), widths[1] + 1 + settle_gt, lambda t: w.equals(t - 1 - settle_gt), [q, d], [w])
+                      table, (d, d), widths[1] + settle_gt, lambda t: w.equals(t - settle_gt), [q, d], [w])
         parts.append(pr.prove(move))
         parts.append(pr.prove(store))
     res = combine(prop, "z3 induction over writes and data changes", parts,
@@ -522,8 +540,8 @@ def prove_latch(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[
 # ------------------------------------------------------------------------------------------------
 # up/down integrator
 # ------------------------------------------------------------------------------------------------
-def prove_integrator(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], up: str, down: str,
-                     out: str, step_gt: int, settle_gt: int = 20, late: int = 0, both: bool = True,
+def prove_integrator(circuit: Circuit | Netlist, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], up: str,
+                     down: str, out: str, step_gt: int, settle_gt: int = 20, late: int = 0, both: bool = True,
                      both_widths: tuple[int, int] | None = None, physics: PhysicsConfig | None = None,
                      timeout_s: float = 300.0, prepare: Prepare = ()) -> ProofResult:
     """Holding ``up`` for ``k * step_gt`` gt adds exactly ``k`` (at most 15), ``down`` subtracts.
@@ -536,8 +554,8 @@ def prove_integrator(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequ
     simultaneous pulses on the two inputs change nothing, for up to 8 periods or any width in ``both_widths``.
     """
     t0 = time.perf_counter()
-    prop = f"{circuit.name}: +/-1 per {step_gt} gt, all 16 levels, saturating at 0 and 15"
     pr = ClosureProver(circuit, inputs, outputs, lambda k: {out: k[0]}, physics, timeout_s, prepare)
+    prop = f"{pr.name}: +/-1 per {step_gt} gt, all 16 levels, saturating at 0 and 15"
     low = pr.vec({})
     rest = StateTable("rest", lambda k: low)
     s = pr.power_up(low)
@@ -553,15 +571,15 @@ def prove_integrator(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequ
     for sign in (+1, -1):
         n, st = n0, s
         while n != clip(n + sign):
-            end = pr.play(st, low, [(drive[sign], step_gt), (low, settle_gt + 1)])
+            end = pr.play(st, low, [(drive[sign], step_gt), (low, settle_gt)])
             got = pr.read(end, low)[out]
             if any(end[1]) or got != n + sign:
                 r = _failed(prop, f"level {n}: {'up' if sign > 0 else 'down'} for {step_gt} gt gives {got}"
                             f"{' (still switching)' if any(end[1]) else ''}, expected {n + sign}", t0)
                 r.counterexample = Counterexample(
                     "simulation", {"n": n}, st, low,
-                    {p: [drive[sign][i]] * step_gt + [low[i]] * (settle_gt + 1) for i, p in enumerate(pr.net.ports)},
-                    {out: n + sign}, step_gt + settle_gt + 1, True, {out: got}, -1)
+                    {p: [drive[sign][i]] * step_gt + [low[i]] * (settle_gt) for i, p in enumerate(pr.net.ports)},
+                    {out: n + sign}, step_gt + settle_gt, True, {out: got}, -1)
                 return r
             n, st = n + sign, end
             rest.add((n,), st)
@@ -585,20 +603,20 @@ def prove_integrator(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequ
         nxt = l_ite(n == 15, 15, n + 1) if sign > 0 else l_ite(n == 0, 0, n - 1)
         end = lambda t: t == step_gt                                                       # noqa: E731
         parts.append(pr.prove(Lemma(f"{port}: first {step_gt} gt", rest, (n,), lambda t, h=high: h if t else low,
-                                    run, (nxt,), step_gt, end, [n], tail=(low, settle_gt + 1))))
+                                    run, (nxt,), step_gt, end, [n], tail=(low, settle_gt))))
         parts.append(pr.prove(Lemma(f"{port}: {step_gt} gt more", run, (n,), lambda t, h=high: h, run, (nxt,),
-                                    step_gt, end, [n], tail=(low, settle_gt + 1))))
+                                    step_gt, end, [n], tail=(low, settle_gt))))
         extra = Time("extra", 0, late)
         parts.append(pr.prove(Lemma(
             f"{port}: release up to {late} gt late", run, (n,),
             lambda t, h=high: [l_ite(b_or(t == 0, extra.at_least(t)), a, b) for a, b in zip(h, low)],
-            rest, (n,), late + 1 + settle_gt, lambda t: extra.equals(t - 1 - settle_gt), [n], [extra])))
+            rest, (n,), late + settle_gt, lambda t: extra.equals(t - settle_gt), [n], [extra])))
     if both:
         n = level_var("n")
         w = Time("w", *both_widths) if both_widths else Time("w", step_gt, 8 * step_gt, step_gt)
         parts.append(pr.prove(Lemma(f"{up} and {down} together, {w.lo}..{w.hi} gt" + f" in steps of {w.step}" * (w.step > 1),
                                     rest, (n,), _pulse(low, pr.vec({up: 15, down: 15}), w), rest, (n,),
-                                    w.hi + 1 + settle_gt, lambda t: w.equals(t - 1 - settle_gt), [n], [w])))
+                                    w.hi + settle_gt, lambda t: w.equals(t - settle_gt), [n], [w])))
     res = combine(prop, "z3 induction over hold periods and pulses", parts,
                   [f"a new pulse starts at least {settle_gt} gt after the last one ended",
                    f"pulses last k * {step_gt} gt" + (f" plus at most {late}" if late else "")])

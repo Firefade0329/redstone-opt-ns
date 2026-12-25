@@ -10,12 +10,15 @@ has checked it.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from itertools import combinations, product
+from math import prod
 from typing import Any
 
 from ..core.types import Coord
@@ -100,6 +103,62 @@ def search_netlists(parts: int, inputs: Sequence[str], outputs: Mapping[str, str
     found = [Netlist(o["parts"], o["outs"], o["weight"], o["latency_gt"], tuple(inputs), tuple(outs), o["yield"])
              for o in _call("netlist", job)]
     return sorted(found, key=lambda x: x.weight)
+
+
+def repeater_variants(net: Netlist, limit: int = 60) -> list[Netlist]:
+    """The network with a repeater for comparators that only pass a signal on, or in front of an input. Repeaters
+    do not care about wire lengths, which makes a layout easier to find. Not every variant still works."""
+    n, base = len(net.parts), [copy.deepcopy(net.parts)]
+    for i, (kind, _, rear, rc, side, sc) in enumerate(net.parts):
+        if kind.startswith("COMP") and not (rc or side or sc):
+            base += [[*p[:i], ["REPEATER", 1, [[s, 0] for s, _ in rear], 0, [], 0], *p[i + 1:]] for p in base]
+    out = [(p, net.outs) for p in base]
+    for parts in base:
+        for port in range(len(net.inputs)):
+            uses = [(i, f) for i, p in enumerate(parts) for f in (2, 4) if any(s == n + port for s, _ in p[f])]
+            for r in range(1, len(uses) + 1):
+                for some in combinations(uses, r):
+                    # the new part gets number n, which moves the ports up by one
+                    def reads(edges: Sequence[Sequence[int]], swap: bool, k: int = n + port) -> list[list[int]]:
+                        return [[n, 0] if swap and s == k else [s + (s >= n), loss] for s, loss in edges]
+
+                    new = [[kind, delay, reads(rear, (i, 2) in some), rc, reads(side, (i, 4) in some), sc]
+                           for i, (kind, delay, rear, rc, side, sc) in enumerate(parts)]
+                    out.append(([*new, ["REPEATER", 1, [[n + port + 1, 0]], 0, [], 0]],
+                                [reads(e, False) for e in net.outs]))
+    return [replace(net, parts=p, outs=o, weight=net.weight + len(p) - n, slack=[]) for p, o in out[1:limit + 1]]
+
+
+def loss_ranges(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, limit: int = 300) -> Netlist:
+    """Fill in ``slack``: which dust losses every comparator pin tolerates. Every combination of losses inside the
+    ranges has been tried with ``works``, except that at most ``limit`` combinations are tried per new value."""
+    pins = [(i, f, k) for i, p in enumerate(net.parts) if p[0].startswith("COMP") for f in (2, 4)
+            for k in range(len(p[f]))]
+    lo = {q: net.parts[q[0]][q[1]][q[2]][1] for q in pins}
+    hi = dict(lo)
+
+    def try_all(pin: tuple[int, int, int], value: int) -> bool:
+        others = [q for q in pins if q != pin]
+        ranges = [range(lo[q], hi[q] + 1) for q in others]
+        if prod(map(len, ranges)) > limit:
+            return False
+        for values in product(*ranges):
+            m = replace(net, parts=copy.deepcopy(net.parts))
+            for (i, f, k), v in [(pin, value), *zip(others, values)]:
+                m.parts[i][f][k][1] = v
+            if not works(m):
+                return False
+        return True
+
+    growing = {(q, d) for q in pins for d in (-1, 1)}
+    while growing:
+        for q, d in sorted(growing):
+            v = lo[q] - 1 if d < 0 else hi[q] + 1
+            if 0 <= v <= top and try_all(q, v):
+                (lo if d < 0 else hi)[q] = v
+            else:
+                growing.discard((q, d))
+    return replace(net, slack=[[i, f, net.parts[i][f][k][0], lo[i, f, k], hi[i, f, k]] for i, f, k in pins])
 
 
 @dataclass

@@ -42,8 +42,10 @@ part feeds one or two others are far easier to place than ones with many crossin
 
 ACTIONS = """\
 netlists  look for networks. Either "parts" (any network with that many timed parts) or a sketch with holes.
-place     put known networks (with "parts": only those with at most that many) into a box: "box" [x, y, z] and
-          "tiling". Layouts are checked at once.
+fit       put known networks (with "parts": only those with at most that many) into a box: "box" [x, y, z] and
+          "tiling". Complete search for one network after the other: a layout or a proof that this network does
+          not fit. The best choice up to about 9 parts and 200 cells.
+place     the same by simulated annealing, for larger networks and boxes.
 squeeze   shrink the box of an archived design (its number in "design") by simulated annealing.
 compress  the same with exact re-solves of small windows (truth tables only).
 exact     complete search of a small box (truth tables, up to about 40 cells): a layout or a proof that none exists.
@@ -53,7 +55,7 @@ REPLY = """\
 Answer with one JSON object in a ```json block, and with a ```sketch block if the action uses a sketch:
 
 ```json
-{"action": "place", "why": "one sentence", "seconds": 60, "box": [3, 4, 6],
+{"action": "fit", "why": "one sentence", "seconds": 60, "box": [3, 4, 6],
  "tiling": {"kind": "shift", "pitch": 3, "dy": 0, "dz": 0}, "max_latency_gt": 10}
 ```
 

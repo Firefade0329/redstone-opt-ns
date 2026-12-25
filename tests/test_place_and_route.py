@@ -1,0 +1,119 @@
+"""Exact placement (``cpsat_layout``) and the tools for abstract networks (``place_route``)."""
+import copy
+import random
+from dataclasses import replace
+from itertools import count, islice, permutations, product
+
+import pytest
+from test_simulator_fuzz import random_circuit
+
+from src.core import BlockType, PortSpec
+from src.core.types import TIMED
+from src.meta_agent.dsl import network_of
+from src.solver.anneal import InPort, OutPort
+from src.solver.cpsat_layout import embed
+from src.solver.place_route import Netlist, loss_ranges, repeater_variants
+
+INVERTERS = Netlist([["TORCH", 1, [[2, 0]], 0, [], 0], ["TORCH", 1, [[0, 0]], 0, [], 0]], [[[1, 0]]],
+                    inputs=("A",), outputs=("Y",))
+
+
+def shape(n: Netlist):
+    """Equal for networks that differ only in the order of their parts or in losses that make no difference."""
+    count = len(n.parts)
+    forms = []
+    for order in permutations(range(count)):
+        new = {old: i for i, old in enumerate(order)}
+        reads = lambda e, exact: sorted((new.get(s, s), x if exact else 0) for s, x in e)  # noqa: E731
+        forms.append(repr(([(k, d if k == "REPEATER" else 1, reads(a, k.startswith("COMP")), ac,
+                             reads(b, k.startswith("COMP")), bc) for k, d, a, ac, b, bc in (n.parts[i] for i in order)],
+                           [reads(o, True) for o in n.outs])))
+    return min(forms)
+
+
+# ------------------------------------------------------------------------------------------------
+# exact placement
+# ------------------------------------------------------------------------------------------------
+def test_two_inverters_are_placed_and_have_a_smallest_box():
+    r = embed(INVERTERS, (2, 2, 4), [InPort("A")], [OutPort("Y")])
+    assert r.status == "FEASIBLE"
+    f = r.found
+    got = network_of(f.circuit, f.inputs, f.outputs)
+    assert sorted(p[0] for p in got.parts) == ["TORCH", "TORCH"]
+    order = [next(i for i, c in enumerate(sorted(r.cells.values())) if c == r.cells[k]) for k in range(2)]
+    assert {s for s, _ in got.outs[0]} == {order[1]}
+    assert embed(INVERTERS, (1, 2, 3), [InPort("A")], [OutPort("Y")]).status == "INFEASIBLE"
+
+
+def cases(seeds):
+    for seed in seeds:
+        rng = random.Random(seed)
+        c = random_circuit(rng)
+        dust = [p for p, b in c.blocks.items() if b.block_type is BlockType.DUST]
+        if len(dust) >= 3 and 1 <= sum(b.block_type in TIMED for b in c.blocks.values()) <= 5:
+            a, b, y = rng.sample(dust, 3)
+            port = lambda n, p: PortSpec(name=n, coord=p, domain="analog_15")  # noqa: E731
+            ins, outs = [port("A", a), port("B", b)], [port("Y", y)]
+            try:
+                yield rng, c, ins, outs, network_of(c, ins, outs)
+            except ValueError:                             # a redstone block at the output
+                continue
+
+
+@pytest.mark.parametrize("start", [0, pytest.param(10 ** 6, marks=pytest.mark.slow)])
+def test_model_and_simulator_read_layouts_alike(start):
+    """A random layout, given block by block, realises exactly the network that the simulator sees in it: that
+    network is accepted, and one with a changed read or loss is not."""
+    rejected = 0
+    for rng, c, ins, outs, net in islice(cases(count(start)), 60):
+        dims = tuple(max(p[i] for p in c.blocks) + 1 for i in range(3))
+        fixed = {v: [c.get(v)] for v in product(*(range(m) for m in dims))}
+
+        def fits(n: Netlist) -> bool:
+            r = embed(n, dims, [InPort(p.name, [p.coord], True) for p in ins],
+                      [OutPort(p.name, "level", [p.coord], analog=True) for p in outs], exact=True, domains=fixed,
+                      prune=False)
+            assert r.status in ("FEASIBLE", "INFEASIBLE")
+            return r.found is not None
+
+        assert fits(net), net.describe()
+        other = replace(net, parts=copy.deepcopy(net.parts))
+        kind, _, rear, const, _, _ = rng.choice(other.parts)
+        new = rng.randrange(len(other.parts) + 2)
+        if const:
+            continue                                       # a constant can hide the change
+        if rear and rng.random() < .4:
+            rear.pop(rng.randrange(len(rear)))
+        elif rear and kind.startswith("COMP") and rng.random() < .6:
+            rear[0][1] = (rear[0][1] + 1) % 14
+        elif all(s != new for s, _ in rear):
+            rear.append([new, 0])
+        if shape(other) != shape(net):
+            rejected += 1
+            assert not fits(other), f"{net.describe()}\n--\n{other.describe()}"
+    assert rejected >= 30
+
+
+# ------------------------------------------------------------------------------------------------
+# networks
+# ------------------------------------------------------------------------------------------------
+def test_loss_ranges_keep_every_combination_working():
+    """``Y`` is on while A, weakened on its way, still exceeds B: the losses must add up to less than 6."""
+    net = Netlist([["COMP_SUB", 1, [[1, 1]], 0, [[2, 0]], 0]], [[[0, 0]]], inputs=("A", "B"), outputs=("Y",))
+    works = lambda n: n.parts[0][2][0][1] - n.parts[0][4][0][1] <= 3  # noqa: E731
+    r = loss_ranges(net, works, top=6)
+    ranges = {(f, s): (lo, hi) for _, f, s, lo, hi in r.slack}
+    assert ranges[2, 1] == (0, 3) and ranges[4, 2] == (0, 6)
+
+
+def test_repeater_variants_stay_well_formed():
+    net = Netlist([["COMP_SUB", 1, [[2, 1]], 0, [], 0], ["COMP_SUB", 1, [[0, 0], [2, 0]], 14, [[3, 0]], 0]],
+                  [[[1, 0]]], inputs=("A", "B"), outputs=("Y",))
+    seen = repeater_variants(net)
+    assert any(len(v.parts) == 2 and v.parts[0][0] == "REPEATER" for v in seen)
+    for v in seen:
+        n = len(v.parts)
+        assert all(0 <= s < n + 2 for p in v.parts for f in (2, 4) for s, _ in p[f])
+        assert v.outs == [[[1, 0]]]
+        if n == 3:
+            assert v.parts[2][0] == "REPEATER" and v.parts[2][2][0][0] in (3, 4)

@@ -1,5 +1,6 @@
 """Proof tools on hand-made circuits: each one is proven by Z3 and by exhaustive search, and a broken
 variant of each must be refuted with a counterexample that also fails in the simulator."""
+import copy
 import gzip
 import random
 
@@ -7,8 +8,10 @@ import pytest
 
 from src.core import AIR, BlockType, Circuit, PortSpec, block
 from src.core.spec import CircuitSpec, TruthTableRow
+from src.meta_agent.dsl import flat_netlist, netlist_simulator
 from src.physics.rules import placement_problems
 from src.physics.simulator import StaticRedstoneSimulator
+from src.solver.place_route import Netlist
 from src.verifier import explicit as ex
 from src.verifier import z3_closure as zc
 from src.verifier import z3_equiv as ze
@@ -298,10 +301,12 @@ def test_hex_cell_all_level_pairs():
     assert b.ok, b
 
 
-def test_harmless_race_is_unknown_to_z3_but_decided_by_search():
+def test_harmless_race_needs_every_order():
+    """A race that changes nothing in the end: found by the race conditions, settled by following all orders."""
     c, i, o = hex_cell(racy=True)
     r = zc.prove_latch(c, i, o, "D", "W", "Q", (8, 20), 12)
-    assert r.status == "unknown" and "race" in r.reason
+    assert r.ok, r
+    assert any("order0" in text for _, text in r.queries)
     b = ex.check(c, i, o, ex.latch_env("D", "W", "Q", (0, 1, 7, 15), (8, 10), 12, 12, 12))
     assert b.ok and b.order_dependent, b
 
@@ -397,3 +402,50 @@ def test_unknown_is_never_proven():
     assert r.status == "unknown" and "gave up" in r.reason
     b = ex.check(c, i, o, ex.latch_env("D", "W", "Q", range(16), (6, 8), 10, 10, 10), max_states=1000)
     assert b.status == "unknown"
+
+
+# ------------------------------------------------------------------------------------------------
+# Z3 against the exhaustive search on random networks
+# ------------------------------------------------------------------------------------------------
+TOGGLING = [
+    [["REPEATER", 2, [[1, 0], [2, 2]], 0, [], 0], ["REPEATER", 1, [[3, 0]], 0, [[2, 0]], 0],
+     ["COMP_SUB", 1, [[0, 0], [3, 0]], 0, [[1, 0], [3, 1]], 0]],
+    [["COMP_SUB", 1, [[1, 0]], 0, [[3, 0]], 0], ["REPEATER", 1, [[4, 0]], 0, [[2, 0], [3, 0]], 0],
+     ["COMP_SUB", 1, [[1, 1]], 0, [[4, 0]], 0], ["REPEATER", 2, [[4, 0]], 0, [[0, 0]], 0]],
+    [["REPEATER", 1, [[2, 0], [3, 0]], 0, [[1, 0]], 0], ["COMP_SUB", 1, [[2, 0]], 0, [], 0],
+     ["COMP_CMP", 1, [[0, 1], [4, 0]], 0, [[1, 0]], 0], ["REPEATER", 2, [[4, 0]], 0, [[1, 0]], 0]],
+]
+
+
+def random_network(rng: random.Random) -> Netlist:
+    """A T flip-flop with up to two random changes; many have races, some of them harmful."""
+    parts = copy.deepcopy(rng.choice(TOGGLING))
+    n = len(parts)
+    for _ in range(rng.choice((0, 1, 1, 2))):
+        p, k = rng.choice(parts), rng.randrange(3)
+        if k == 0 and p[0] == "REPEATER":
+            p[1] = rng.randint(1, 4)
+        elif k == 1 and p[2]:
+            rng.choice(p[2])[0] = rng.randrange(n + 1)
+        elif k == 2:
+            p[2].append([rng.randrange(n + 1), 0])
+    for p in parts:
+        p[2] = [list(e) for e in dict(map(tuple, p[2])).items()]
+    return Netlist(parts, [[[rng.randrange(n), 0]]], inputs=("CLK",), outputs=("Q",))
+
+
+@pytest.mark.parametrize("seed", [1, pytest.param(2, marks=pytest.mark.slow), pytest.param(3, marks=pytest.mark.slow)])
+def test_proofs_agree_with_the_search(seed):
+    """What Z3 calls proven, the exhaustive search must confirm with the same pulses and gaps."""
+    rng, proven, orders, refuted = random.Random(seed), 0, 0, 0
+    for _ in range(200):
+        n = random_network(rng)
+        widths, gap = rng.choice([(4, 20), (3, 9), (4, 7), (2, 12)]), rng.choice((8, 12, 16))
+        r = zc.prove_toggle(flat_netlist(n), [], [port("Q", 0, 0)], "CLK", "Q", widths, gap, unbounded=False)
+        b = ex.check(netlist_simulator(n), (), (), ex.toggle_env("CLK", TFF_OUT, widths, gap, gap), max_states=50_000)
+        refuted += b.status == "refuted"
+        if r.ok:
+            assert b.ok, f"{n.describe()}\n{widths}, {gap}: {b}"
+            proven += 1
+            orders += any("order0" in text for _, text in r.queries)
+    assert proven >= 20 and orders >= 5 and refuted >= 40   # the comparison was not empty

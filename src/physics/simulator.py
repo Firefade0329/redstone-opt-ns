@@ -65,7 +65,18 @@ class StaticRedstoneSimulator:
         self.physics = physics or load_physics()
         validate_placement(circuit, self.physics)
         self.circuit = circuit
-        self.net: Netlist = compile_netlist(circuit, inputs, outputs, self.physics)
+        self._start(compile_netlist(circuit, inputs, outputs, self.physics), order, seed)
+
+    @classmethod
+    def from_netlist(cls, net: Netlist, order: str = "fifo", seed: int = 0) -> "StaticRedstoneSimulator":
+        """Simulate a compiled netlist without any blocks."""
+        sim = cls.__new__(cls)
+        sim.physics, sim.circuit = net.physics, Circuit(name="network")
+        sim._start(net, order, seed)
+        return sim
+
+    def _start(self, net: Netlist, order: str, seed: int) -> None:
+        self.net: Netlist = net
         if order not in ("fifo", "random"):
             raise ValueError(f"unknown order {order!r}")
         self.order = order

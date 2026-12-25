@@ -8,8 +8,10 @@ are all false, and then its result holds for every update order, every world pos
 moment at which an input arrives inside the gt.
 
 The race conditions are safe but not exact: they look at the smallest and largest value every
-input can take during the gt. A circuit that relies on a harmless race is therefore reported as
-"unknown", never as proven. ``explicit.check`` decides such cases exactly.
+input can take during the gt. Where they fail, a second attempt (``SymCircuit.any_order``) follows the
+circuit through every order at once: fresh variables say what each part sees of the others. This is
+slower and covers a few impossible orders too, so a circuit may still end up as "unknown", never as wrongly
+proven. ``explicit.check`` decides such cases exactly.
 """
 from __future__ import annotations
 
@@ -170,6 +172,9 @@ class SymCircuit:
         self.net = net
         self.priority_aware = priority_aware
         self.binary = [k in (TORCH, REPEATER) for k in net.kind]
+        #: instead of race conditions: constraints on fresh variables that stand for every update order
+        self.orders: list[Bool] | None = None
+        self._fresh = itertools.count()
 
     # -- reading ----------------------------------------------------------------------------------
     def read_on(self, r: FlatReads, out: Sequence, ports: Sequence) -> Bool:
@@ -252,14 +257,56 @@ class SymCircuit:
             return self.target(i, lo, plo), self.target(i, hi, phi)
         return self.target(i, lo, plo, hi, phi), self.target(i, hi, phi, lo, plo)
 
+    # -- any update order -------------------------------------------------------------------------------
+    def any_order(self) -> list[Bool]:
+        """From now on, let every step cover all update orders by itself: where the order matters, fresh variables
+        say which of its sources a part sees updated. The returned list collects the constraints on them; it
+        never excludes a real order, but it may admit impossible ones."""
+        self.orders = []
+        return self.orders
+
+    def _var(self, binary: bool) -> Any:
+        name = f"order{next(self._fresh)}"
+        return z3.Bool(name) if binary else z3.BitVec(name, 4)
+
+    def _fire(self, st: SymState, ports: Sequence[Level], fires: Sequence[Bool]) -> list:
+        """Outputs after this gt, with every part reading old or new values as the order allows."""
+        n = len(self.net)
+        new = [st.out[i] if fires[i] is False else self._var(self.binary[i]) for i in range(n)]
+        for i in range(n):
+            if fires[i] is False:
+                continue
+            world, seen, mine = list(st.out), list(st.ports), self._classes(i, st.out[i])
+            for j in {j for r in (self.net.rear[i], self.net.side[i]) for j, _ in r.comps} - {i}:
+                if fires[j] is False:
+                    continue
+                first = later = False
+                for ci, lo, hi in mine:
+                    for cj, pmin, pmax in self._classes(j, st.out[j]) if self.priority_aware else ():
+                        first = b_or(first, b_and(ci, cj, pmax < lo))
+                        later = b_or(later, b_and(ci, cj, pmin > hi))
+                pick = b_or(first, b_and(b_not(later), self._var(True)))
+                world[j] = (b_ite if self.binary[j] else l_ite)(pick, new[j], st.out[j])
+            for p in {p for r in (self.net.rear[i], self.net.side[i]) for p, _ in r.ports}:
+                a, b = st.ports[p], ports[p]
+                if not (a is b or (isinstance(a, int) and isinstance(b, int) and a == b)):
+                    seen[p] = l_ite(self._var(True), b, a)
+            want, fire = self.target(i, world, seen), fires[i]
+            if self.net.kind[i] == REPEATER:
+                fire = b_and(fire, b_not(self.locked(i, world, seen)))
+                want = b_or(b_not(st.out[i]), want)
+            self.orders.append(b_not(self.differs(
+                i, new[i], (b_ite if self.binary[i] else l_ite)(fire, want, st.out[i]))))
+        return new
+
     # -- one game tick --------------------------------------------------------------------------------
     def step(self, st: SymState, ports: Sequence[Level]) -> tuple[SymState, list[Race]]:
         net, n = self.net, len(self.net)
         races: list[Race] = []
         fires = [st.due[i][0] for i in range(n)]
         # due ticks run class by class; a part sees the new outputs of all classes before its own
-        new = list(st.out)
-        for prio in (-3, -2, -1, 0) if self.priority_aware else (None,):
+        new = list(st.out) if self.orders is None else self._fire(st, ports, fires)
+        for prio in () if self.orders is not None else (-3, -2, -1, 0) if self.priority_aware else (None,):
             world = list(new) if self.priority_aware else st.out
             for i in range(n):
                 for cond, pmin, _ in self._classes(i, st.out[i]) if self.priority_aware else ((True, None, None),):
@@ -310,13 +357,20 @@ class SymCircuit:
                     if rep:
                         l0, l1 = self.locked(i, lo, plo), self.locked(i, hi, phi)
                         bad = b_or(b_ne(l0, l1), b_and(b_not(l0), bad))
-                    races.append(Race(i, "reads an input that changes in the same gt", b_and(c, bad)))
+                    if self.orders is None:
+                        races.append(Race(i, "reads an input that changes in the same gt", b_and(c, bad)))
                     # (2) ticks booked by intermediate values after it has fired
                     lo, hi = bounds((pmin, pmax), True)
                     glitch = b_or(glitch, b_and(c, self._glitch(i, lo, hi, plo, phi, new)))
                 lo, hi = bounds(None, True)
                 glitch = b_or(glitch, b_and(b_not(fires[i]), self._glitch(i, lo, hi, plo, phi, new)))
                 glitch = b_and(glitch, b_not(pending), b_not(book))
+            if self.orders is not None:
+                # an intermediate value may have booked a tick; it then fires like any other
+                due2.append(st.due[i][1:] + [b_or(book, b_and(glitch, self._var(True))) if glitch is not False
+                                             else book])
+                maybe2.append([False] * net.delay[i])
+                continue
             # (3) a possible extra tick must have no effect
             old_maybe = b_or(*st.maybe[i])
             if old_maybe is not False:
@@ -467,6 +521,7 @@ class Obligations:
 
     def solve(self, timeout_s: float) -> tuple[str, z3.ModelRef | None, str, str]:
         """Returns (result, model, SMT-LIB2 text, reason)."""
+        self.assume += [a for a in self.sym.orders or () if a is not True]
         s = z3.SolverFor("QF_BV")
         s.set("timeout", int(timeout_s * 1000))
         for a in self.assume:

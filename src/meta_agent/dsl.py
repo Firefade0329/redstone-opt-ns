@@ -34,12 +34,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..core.circuit import Circuit
-from ..core.spec import load_physics
+from ..core.spec import PortSpec, load_physics
 from ..core.types import BlockState, BlockType, Coord, Direction, block
 from ..physics.rules import Component, DustNode, Netlist as FlatNetlist, Reads
 from ..physics.simulator import StaticRedstoneSimulator
 from ..solver.anneal import Run
 from ..solver.place_route import KINDS, Netlist, search_netlists
+from ..verifier.explicit import flatten
 
 FACES = ("x0", "x1", "y0", "y1", "z0", "z1")
 TILINGS = ("shift", "mirror_x", "mirror_z")
@@ -359,15 +360,20 @@ def flat_netlist(n: Netlist) -> FlatNetlist:
     return FlatNetlist(comps, tuple(dusts), tuple(n.inputs), outs, load_physics())
 
 
+def network_of(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec]) -> Netlist:
+    """The network that a layout realises. Outputs may not touch a redstone block."""
+    net = StaticRedstoneSimulator(circuit, inputs, outputs).net
+    flat, n = flatten(net), len(net.comps)
+    if any(r.const for r in flat.outputs.values()):
+        raise ValueError("an output that a redstone block powers has no place in a network")
+    reads = lambda r: [[i, k] for i, k in r.comps] + [[n + i, k] for i, k in r.ports]  # noqa: E731
+    parts = [[c.kind.name, c.delay_gt // 2, reads(a), a.const, reads(b), b.const]
+             for c, a, b in zip(net.comps, flat.rear, flat.side)]
+    return Netlist(parts, [reads(r) for r in flat.outputs.values()], inputs=tuple(net.ports), outputs=tuple(flat.outputs))
+
+
 def netlist_simulator(n: Netlist, order: str = "fifo", seed: int = 0) -> StaticRedstoneSimulator:
-    sim = StaticRedstoneSimulator(Circuit(), order=order, seed=seed)
-    sim.net = flat_netlist(n)
-    sim._feeds_out = [[] for _ in sim.net.dusts]
-    for d in sim.net.dusts:
-        for u in d.feeds:
-            sim._feeds_out[u].append(d.index)
-    sim.reset({})
-    return sim
+    return StaticRedstoneSimulator.from_netlist(flat_netlist(n), order, seed)
 
 
 def mismatches(sim: StaticRedstoneSimulator, runs: Sequence[Run], modes: Mapping[str, str]) -> list[str]:

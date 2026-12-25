@@ -1,4 +1,4 @@
-# Benchmark 3.3: holding UP for k * 8 gt adds k to the signal strength at Q, DN subtracts, clipped to 0..15;
+# Benchmark 3.3: holding UP for k * 4 gt adds k to the signal strength at Q, DN subtracts, clipped to 0..15;
 # both at once change nothing. "*" stands for every state, "+k" / "-k" for a relative step with saturation.
 name: analog_updown_integrator
 mode: sequential_fsm
@@ -36,32 +36,32 @@ fsm:
   - from: '*'
     to: '+1'
     input_waveforms:
-    - {port: UP, pulse_widths_gt: [8], max_settle_gt: 24}
+    - {port: UP, pulse_widths_gt: [4], max_settle_gt: 24}
   - from: '*'
     to: '+2'
     input_waveforms:
-    - {port: UP, pulse_widths_gt: [16], max_settle_gt: 24}
+    - {port: UP, pulse_widths_gt: [8], max_settle_gt: 24}
   - from: '*'
     to: '+3'
     input_waveforms:
-    - {port: UP, pulse_widths_gt: [24], max_settle_gt: 24}
+    - {port: UP, pulse_widths_gt: [12], max_settle_gt: 24}
   - from: '*'
     to: '-1'
     input_waveforms:
-    - {port: DN, pulse_widths_gt: [8], max_settle_gt: 24}
+    - {port: DN, pulse_widths_gt: [4], max_settle_gt: 24}
   - from: '*'
     to: '-2'
     input_waveforms:
-    - {port: DN, pulse_widths_gt: [16], max_settle_gt: 24}
+    - {port: DN, pulse_widths_gt: [8], max_settle_gt: 24}
   - from: '*'
     to: '-3'
     input_waveforms:
-    - {port: DN, pulse_widths_gt: [24], max_settle_gt: 24}
+    - {port: DN, pulse_widths_gt: [12], max_settle_gt: 24}
   - from: '*'
     to: '+0'
     input_waveforms:
-    - {port: UP, pulse_widths_gt: [8, 16, 24], max_settle_gt: 24}
-    - {port: DN, pulse_widths_gt: [8, 16, 24], max_settle_gt: 24}
+    - {port: UP, pulse_widths_gt: [4, 8, 12], max_settle_gt: 24}
+    - {port: DN, pulse_widths_gt: [4, 8, 12], max_settle_gt: 24}
 objectives:
 - {metric: stack_volume, weight: 100}
 - {metric: max_latency_gt, weight: 10}

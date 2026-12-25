@@ -23,13 +23,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import random
 import re
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from statistics import median
 from typing import Any, Protocol
@@ -38,19 +39,23 @@ from ..core.spec import CircuitSpec, UnsatDiagnosticReport
 from ..core.types import TIMED, BlockType, Coord
 from ..solver.anneal import PALETTE_ALL, AnnealJob, Found, InPort, Run, Segment, _raw, drop_layer, shrink
 from ..solver.cpsat_fsm import diagnose_fsm, problem_from_spec
+from ..solver.cpsat_layout import EmbedResult, embed
 from ..solver.cpsat_lattice import Tiling, ab_pair, periodic, single
 from ..solver.cpsat_physics import PALETTE_BASIC, Builder, Encoder, Problem, Structure, post_problem
 from ..solver.cutting_planes import solve_with_cuts
 from ..solver.lns import compress, solution_from_circuit
-from ..solver.place_route import PALETTE_WIRES, Netlist, PlaceJob, place, search_netlists
+from ..solver.place_route import (PALETTE_WIRES, Netlist, PlaceJob, loss_ranges, place, repeater_variants,
+                                  search_netlists)
 from ..verifier.unsat_diagnoser import ConstraintGroup, diagnose
 from . import dsl, prompts
 from .pareto_archive import METRICS, Design, ParetoArchive, stack_text
 from .task import NO_TILING, Task, Tiling as Stacking, TruthTask, Verdict, part_count, stack_volume
 
-ACTIONS = ("netlists", "place", "squeeze", "compress", "exact", "stop")
+ACTIONS = ("netlists", "fit", "place", "squeeze", "compress", "exact", "stop")
 #: cells of the largest box that is worth a complete search
 EXACT_LIMIT = 40
+#: ``Known.fits`` value: proven that the network does not fit
+NO_FIT = -1.0
 
 
 # ------------------------------------------------------------------------------------------------
@@ -61,7 +66,7 @@ class Proposal:
     action: str
     why: str = ""
     seconds: float = 20.0
-    #: netlists: exact number of parts; place: largest number of parts of the networks used
+    #: netlists: exact number of parts; fit, place: largest number of parts of the networks used
     parts: int | None = None
     #: cool slowly: fewer but better tries, for tasks with many outputs
     slow: bool = False
@@ -85,6 +90,10 @@ class Known:
     #: placement attempts, and how much closer to a layout (negative) they came than others in the same box
     tests: int = 0
     lead: float = 0.0
+    #: verdict of the exhaustive check of the bare network
+    sound: bool | None = None
+    #: exact placement: box and stacking -> seconds spent without an answer, or NO_FIT
+    fits: dict[str, float] = field(default_factory=dict)
 
     @property
     def tolerant(self) -> bool:
@@ -103,11 +112,12 @@ def placeable(known: Iterable[Known], cap: int | None = None, parts: int | None 
     ``doubt`` counts per recipe the layouts that Z3 could not prove: such races come from the parts and not from
     the geometry, so other recipes get their turn."""
     doubt = doubt or {}
-    ok = [k for k in known if k.fails < 3 and (cap is None or k.latency_gt <= cap)
+    ok = [k for k in known if k.fails < 3 and k.sound is not False and (cap is None or k.latency_gt <= cap)
           and (parts is None or len(k.net.parts) <= parts)]
     good = [k for k in ok if k.tolerant]
     return sorted(good if len(good) >= 10 else ok,
                   key=lambda k: k.net.weight - 5 * k.net.tolerance + .4 * k.lead * k.tests / (k.tests + 1)
+                  + .6 * sum(lo == hi for *_, lo, hi in k.net.slack)
                   + doubt.get(recipe(k.net), 0))
 
 
@@ -189,6 +199,10 @@ def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
     return out
 
 
+def place_name(box: Sequence[int], tiling: Stacking) -> str:
+    return f"box {box[0]}x{box[1]}x{box[2]}, {stack_text(tiling)}"
+
+
 def volume(box: Coord, tiling: Stacking) -> int:
     return (box[0] if tiling["kind"] == "none" else tiling["pitch"]) * box[1] * box[2]
 
@@ -198,8 +212,10 @@ class OfflineArchitect:
     smallest one for each latency the known networks can reach. Boxes start roomy, shrink after a success and
     get more time or grow after a failure. The policy reads only the records, so it survives a restart."""
 
-    #: cells per timed part that are nearly always enough
-    ROOMY = 22
+    #: cells per timed part to begin with
+    ROOMY = 12
+    #: exact placement gets slow beyond this many parts or cells
+    FIT_PARTS, FIT_CELLS = 9, 220
 
     def __init__(self, seed: int = 0) -> None:
         self.seed = seed
@@ -225,7 +241,7 @@ class OfflineArchitect:
             for r in reversed(v.records):
                 if r["action"] == "netlists" or r["archived"]:
                     break
-                idle += r["action"] == "place"
+                idle += r["action"] in ("fit", "place")
                 dropped += r.get("dropped", 0)
             if dropped > len(v.known) or idle >= 8 and not len(v.archive):
                 n = Counter(len(k.net.parts) for k in v.known).most_common(1)[0][0]
@@ -250,7 +266,7 @@ class OfflineArchitect:
     def follow_up(self, v: View) -> Proposal | None:
         worked = {(r["action"], r["key"]) for r in v.records if r["key"]}
         for i, d in enumerate(v.archive):
-            if ("squeeze", d.key) not in worked:
+            if ("squeeze", d.key) not in worked and "fit" not in d.notes.get("steps", ()):
                 return Proposal("squeeze", "move blocks out of the outer layers", 3 * self.unit, design=i)
             if isinstance(v.task, TruthTask) and not v.task.link and ("compress", d.key) not in worked:
                 return Proposal("compress", "re-solve small windows exactly", 2 * self.unit, design=i)
@@ -276,7 +292,7 @@ class OfflineArchitect:
         spec, tried, turns, spent = v.task.spec, Counter(), Counter(), Counter()
         for r in v.records:
             spent[r["action"]] += r["used_s"]
-            if r["action"] in ("place", "exact"):
+            if r["action"] in ("fit", "place", "exact"):
                 goal = (r["max_latency_gt"], r["parts"])
                 tried[_case(r["action"], r["box"], r["tiling"], goal)] += 1
                 turns[goal] += 1
@@ -288,13 +304,14 @@ class OfflineArchitect:
                 continue
             limits = {"max_latency_gt": cap} | ({"component_count": parts} if parts else {})
             best = v.archive.best("stack_volume", **limits)
-            misses = sum(r["action"] == "place" and (r["max_latency_gt"], r["parts"]) == goal and not r["archived"]
-                         for r in v.records)
+            misses = sum(r["action"] in ("fit", "place") and (r["max_latency_gt"], r["parts"]) == goal
+                         and not r["archived"] for r in v.records)
             limit = best.metrics["stack_volume"] if best else 10 ** 6
             size = median(len(k.net.parts) for k in nets)
-            aim = .85 * limit if best else min(size * self.ROOMY * 1.05 ** misses, 400)
+            aim = .85 * limit if best else min(size * self.ROOMY * 1.1 ** misses, 400)
             some = [(box, t) for box, t in geometries(v.task) if volume(box, t) < limit
-                    and not any(x.covers(box, t, cap) for x in v.impossible)]
+                    and not any(x.covers(box, t, cap) for x in v.impossible)
+                    and any(k.fits.get(place_name(box, t)) != NO_FIT for k in nets)]
             if not some:
                 continue
 
@@ -303,7 +320,7 @@ class OfflineArchitect:
                 (_, y, z), t = g
                 off = abs(t["pitch"] - want / (1 + t["kind"].startswith("mirror"))) if t["kind"] != "none" else 0
                 return (abs(volume(*g) - aim) / aim + .06 * (abs(y - 4) + abs(z - 5) + off)
-                        + .35 * tried[_case("place", *g, goal)], g[0])
+                        + .35 * (tried[_case("place", *g, goal)] + tried[_case("fit", *g, goal)]), g[0])
 
             how: dict[str, Any] = dict(max_latency_gt=cap, parts=parts,
                                        why=f"aim below volume {limit}" if best else "first layout for this goal")
@@ -316,8 +333,13 @@ class OfflineArchitect:
                     box, t = min(small, key=rank)
                     return Proposal("exact", seconds=max(30.0, 3 * self.unit), box=box, tiling=t, **how)
             box, t = min(some, key=rank)
-            n = tried[_case("place", box, t, goal)]
-            return Proposal("place", seconds=self.unit * 2 ** min(n, 4), box=box, tiling=t, **how)
+            # half of the time for either way of placing; the exact one is hopeless for large cases
+            small = size <= self.FIT_PARTS and volume(box, t) <= self.FIT_CELLS
+            action = "fit" if small and spent["fit"] <= spent["place"] else "place"
+            n = tried[_case(action, box, t, goal)]
+            seconds = max(40.0, 2 * self.unit) if action == "fit" else self.unit
+            return Proposal(action, seconds=seconds * 2 ** min(n, 4), box=box,
+                            tiling=t, **how)
         return None
 
 
@@ -431,11 +453,11 @@ def parse_reply(text: str, view: View, author: str = "llm") -> Proposal:
         p.design = whole("design", d.get("design"), 0, len(view.archive) - 1)
     if p.action == "netlists" and not p.sketch and p.parts is None:
         raise ValueError("netlists needs parts or a sketch")
-    if p.action in ("place", "exact"):
+    if p.action in ("fit", "place", "exact"):
         sk = dsl.parse(p.sketch) if p.sketch else None
         if p.box is None and not (sk and sk.box):
             raise ValueError(f"{p.action} needs a box")
-        if p.action == "place" and not (sk or view.known):
+        if p.action != "exact" and not (sk or view.known):
             raise ValueError("no network is known yet; send a sketch or search for netlists first")
     return p
 
@@ -629,28 +651,105 @@ class Orchestrator:
         return new
 
     # -- layouts --------------------------------------------------------------------------------------------
-    def _place(self, p: Proposal, rec: dict[str, Any]) -> str:
-        end, task, sk = time.monotonic() + p.seconds, self.task, None
+    def _candidates(self, p: Proposal, rec: dict[str, Any]) -> tuple[list[Known], Coord, Stacking, dsl.Sketch | None]:
+        """Networks for a request to place something, best first, and where to put them."""
+        sk = None
+        pool = self.known
         if p.sketch:
-            sk = check_sketch(p.sketch, task)
+            sk = check_sketch(p.sketch, self.task)
             have = {_id(k.net) for k in self.known}
             self._search(p, p.seconds / 3)
             origin = f"from sketch ({p.author})"
             pool = [k for k in self.known if k.origin == origin and (_id(k.net) not in have or sk.complete)]
-        else:
-            pool = self.known
         box, tiling = p.box or sk.box, p.tiling or (sk and sk.tiling) or dict(NO_TILING)
         rec["box"], rec["tiling"] = box, tiling
         doubt = Counter(tuple(r["unproved_recipe"]) for r in self.records if r.get("unproved_recipe"))
-        ranked = placeable(pool, p.max_latency_gt, None if p.sketch else p.parts, doubt)
+        return placeable(pool, p.max_latency_gt, None if p.sketch else p.parts, doubt), box, tiling, sk
+
+    @staticmethod
+    def _where(p: Proposal, box: Coord, tiling: Stacking) -> str:
+        return f"{place_name(box, tiling)}, latency <= {p.max_latency_gt or 'any'}" + \
+            (f", at most {p.parts} parts" if p.parts and not p.sketch else "")
+
+    def _fit(self, p: Proposal, rec: dict[str, Any]) -> str:
+        """Exact placement of one network after the other until a layout holds."""
+        end, task = time.monotonic() + p.seconds, self.task
+        ranked, box, tiling, sk = self._candidates(p, rec)
+        stacked, name, where = tiling["kind"] != "none", place_name(box, tiling), self._where(p, box, tiling)
+        ins, outs = task.in_ports(box, stacked), task.out_ports(box, stacked)
+        for q in (*ins, *outs) if sk else ():
+            q.cells = sk.port_cells(q.name, box, isinstance(q, InPort)) or q.cells
+        fixed = {c: [b] for c, b in sk.fixed.items()} if sk else None
+        count: Counter[str] = Counter()
+        with multiprocessing.get_context("fork").Pool(self.threads) as pool:
+            ranked = [k for k in ranked if k.fits.get(name) != NO_FIT][:12 * self.threads]
+            nets = self._qualify(pool, ranked, 4 * self.threads, end - p.seconds / 2)
+            nets.sort(key=lambda k: k.fits.get(name, 0.0))
+            jobs = [(i, k.net, box, ins, outs, dict(tiling), dict(
+                link=task.link if stacked else None, exact=bool(k.net.slack) or task.analog_out, domains=fixed,
+                name=self.spec.name, seed=self.seed + 100 * len(self.records) + i),
+                max(p.seconds / 2, 2 * k.fits.get(name, 0.0)), end)
+                for i, k in enumerate(nets)]
+            for i, r in pool.imap_unordered(_fit_one, jobs):
+                k = nets[i]
+                if r is None:
+                    continue
+                count[r.status] += 1
+                if r.status == "INFEASIBLE":
+                    k.fits[name] = NO_FIT
+                    continue
+                k.fits[name] = max(k.fits.get(name, 0.0), r.stats.get("wall_s", 0.0))
+                if r.found is None:
+                    continue
+                rec["found"] += 1
+                v = task.verify(r.found, box, tiling)
+                if not v.ok:
+                    self._learn(v, k, rec)
+                    continue
+                text = self._admit(r.found, box, tiling, v, k.origin, rec)
+                if "unproved" not in rec:
+                    return f"{where}: {text}"
+                rec["unproved_recipe"] = recipe(k.net)
+        rec["fits"] = dict(count)
+        if not nets:
+            return f"{where}: no known network is left for this request"
+        parts = [f"{count['INFEASIBLE']} networks proven not to fit"] * bool(count["INFEASIBLE"]) + \
+            [f"{count['UNKNOWN']} undecided"] * bool(count["UNKNOWN"]) + \
+            [f"{rec['found']} layouts not accepted"] * bool(rec["found"])
+        return f"{where}: " + (", ".join(parts) or "no answer in time")
+
+    def _qualify(self, pool: Any, nets: Sequence[Known], want: int, end: float) -> list[Known]:
+        """Exhaustive check of the bare networks, so that no time goes into placing wrong ones. Networks that
+        depend on wire lengths also get the lengths that they tolerate, and variants with repeaters."""
+        out: list[Known] = []
+        for start in range(0, len(nets), self.threads):
+            some = list(nets[start:start + self.threads])
+            new = [k for k in some if k.sound is None]
+            jobs = [(self.task, k.net, k.tolerant and not self.task.analog_out) for k in new]
+            for k, (ok, run, variants) in zip(new, pool.map(_check_net, jobs)):
+                k.sound = ok
+                if run is not None and run not in self.counterexamples and len(self.counterexamples) < 40:
+                    self.counterexamples.append(run)
+                if variants:
+                    k.net = variants[0]
+                    have = {_id(q.net) for q in self.known}
+                    more = [Known(n, k.origin, k.latency_gt, sound=True) for n in variants[1:] if _id(n) not in have]
+                    self.known += more
+                    out += more
+            out += [k for k in some if k.sound]
+            if len(out) >= want or time.monotonic() > end:
+                break
+        return placeable(out)
+
+    def _place(self, p: Proposal, rec: dict[str, Any]) -> str:
+        end, task = time.monotonic() + p.seconds, self.task
+        ranked, box, tiling, sk = self._candidates(p, rec)
         # mostly the best ones, some others for a chance
         rng = random.Random(self.seed + len(self.records))
         pool = ranked[:40] + rng.sample(ranked[40:], min(20, len(ranked[40:])))
         if not pool:
             return "no known network fits this request"
-        stacked = tiling["kind"] != "none"
-        where = f"box {box[0]}x{box[1]}x{box[2]}, {stack_text(tiling)}, latency <= {p.max_latency_gt or 'any'}" + \
-            (f", at most {p.parts} parts" if p.parts and not p.sketch else "")
+        stacked, where = tiling["kind"] != "none", self._where(p, box, tiling)
         ins, outs = task.in_ports(box, stacked), task.out_ports(box, stacked)
         fixed = {}
         if sk:
@@ -679,7 +778,7 @@ class Orchestrator:
             rec["found"] += 1
             v = task.verify(f, box, tiling)
             if v.ok:
-                text = self._admit(f, box, tiling, v, entry.origin, rec, json.dumps(asdict(entry.net)))
+                text = self._admit(f, box, tiling, v, entry.origin, rec)
                 if "unproved" in rec:
                     rec["unproved_recipe"] = recipe(entry.net)
                 return f"{where}: {text}"
@@ -700,9 +799,10 @@ class Orchestrator:
         return min(low for _, low in lows)
 
     def _admit(self, f: Found, box: Coord, tiling: Stacking, v: Verdict, provenance: str, rec: dict[str, Any],
-               net: str = "", parent: Design | None = None) -> str:
+               parent: Design | None = None) -> str:
         """Put a verified layout into the archive, provided that Z3 can prove it too."""
         f, v = self._clean(f, box, tiling, v)
+        net = json.dumps(asdict(dsl.network_of(f.circuit, f.inputs, f.outputs)))
         d = Design(f, box, dict(tiling), {"stack_volume": stack_volume(f, box, tiling), "max_latency_gt": v.latency_gt,
                                           "component_count": part_count(f.circuit)}, provenance, v.settle_gt, net,
                    v.next_slice, {"round": len(self.records) + 1, "check": v.reason,
@@ -771,7 +871,7 @@ class Orchestrator:
             return v.ok
 
         def step(f: Found, dims: Coord) -> None:
-            texts.append(self._admit(f, dims, d.tiling, verdicts[id(f)], d.provenance, rec, d.netlist, d))
+            texts.append(self._admit(f, dims, d.tiling, verdicts[id(f)], d.provenance, rec, d))
 
         f, dims = d.found, d.dims
         sides = ("z+", "z-", "y+", "y-") if stacked else ("z+", "z-", "y+", "y-", "x+", "x-")
@@ -805,7 +905,7 @@ class Orchestrator:
         if not v.ok:
             self._learn(v, None, rec)
             return f"design {p.design}: the smaller layout was refuted: {v.reason}"
-        return f"design {p.design}: " + self._admit(f, r.box, d.tiling, v, d.provenance, rec, d.netlist, d)
+        return f"design {p.design}: " + self._admit(f, r.box, d.tiling, v, d.provenance, rec, d)
 
     # -- complete search of a small box -------------------------------------------------------------------
     def _spots(self, box: Coord, tiling: Stacking) -> dict[str, list[Coord]]:
@@ -890,6 +990,23 @@ class Orchestrator:
              *(f"- {b}" for b in self.bounds),
              *(f"- {x.text.splitlines()[0]}" for x in self.impossible)]) + "\n", encoding="utf-8")
         return res
+
+
+# -- work done in other processes ------------------------------------------------------------------------------
+def _check_net(job: tuple[Task, Netlist, bool]) -> tuple[bool, Run | None, list[Netlist]]:
+    """(sound, counterexample, variants with loss ranges, the network itself first)"""
+    task, net, tolerant = job
+    ok, run = task.sound(net)
+    if not ok or tolerant or not any(p[0].startswith("COMP") for p in net.parts):
+        return ok, run, []
+    works = lambda n: task.sound(n)[0]  # noqa: E731
+    return True, None, [loss_ranges(n, works) for n in [net, *filter(works, repeater_variants(net))]]
+
+
+def _fit_one(job: tuple) -> tuple[int, EmbedResult | None]:
+    i, net, box, ins, outs, tiling, options, seconds, end = job
+    left = min(seconds, end - time.monotonic())
+    return i, embed(net, box, ins, outs, tiling, time_limit=left, **options) if left > 2 else None
 
 
 def _netlist(d: Mapping[str, Any]) -> Netlist:

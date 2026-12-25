@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable, Hashable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import product
 from typing import Any
 
@@ -28,10 +28,12 @@ from ..lattice.symmetry import Transform
 from ..physics.rules import placement_problems
 from ..physics.simulator import StaticRedstoneSimulator, tile
 from ..solver.anneal import Found, InPort, OutPort, Run, Segment
+from ..solver.place_route import Netlist
 from ..verifier import explicit, prove_combinational, prove_integrator, prove_latch, prove_pulse_machine
 from ..verifier.explicit import CheckResult, Environment, Move
 from ..verifier.z3_closure import PulseEdge
 from ..verifier.z3_equiv import ProofResult
+from .dsl import netlist_simulator
 
 Levels = Mapping[str, int]
 Tiling = Mapping[str, Any]
@@ -182,7 +184,41 @@ class Task:
         want = self.expect(segments, first)
         return Run(self.idle, [Segment(dict(x), gt, w) for (x, gt), w in zip(segments, want)], 60)
 
+    #: inputs to play once after power-up (levels, gt), for loops that keep stray signals from being placed
+    reset: Sequence[tuple[Levels, int]] = ()
+
     # -- checking -----------------------------------------------------------------------------------------
+    def explore(self, sim: StaticRedstoneSimulator, settle: int) -> CheckResult:
+        """Exhaustive check of a layout or a bare network with outputs final after ``settle`` gt."""
+        starts = None
+        if self.reset:
+            sim.reset(self.idle)
+            for x, gt in self.reset:
+                for _ in range(gt):
+                    sim.step(dict(x))
+            if sim.settle(self.idle, max_gt=400) is None:
+                return CheckResult("refuted", 0, 0, 0, 0.0, "never settles after the reset")
+            starts = [explicit.state_of(sim)]
+        return explicit.check(sim, (), (), self.env(settle), max_states=MAX_STATES, starts=starts)
+
+    def explore_fastest(self, simulator: Callable[[str, int], StaticRedstoneSimulator], rounds: int = 3
+                        ) -> tuple[CheckResult, int, int]:
+        """(result, latency, settle time) with the shortest settle time that holds for every update order."""
+        latency, settle = self.measure(simulator, rounds)
+        if settle > self.settle:
+            r = self.explore(simulator("fifo", 0), self.settle)
+            return replace(r, status="refuted", reason=r.reason or "too slow"), latency, settle
+        r = self.explore(simulator("fifo", 0), settle)
+        while r.status == "refuted" and r.trace and settle < self.settle:
+            settle += 1                                    # an unlucky update order is slower than those simulated
+            r = self.explore(simulator("fifo", 0), settle)
+        return r, max(latency, self.shortest + settle), settle
+
+    def sound(self, net: Netlist, rounds: int = 1) -> tuple[bool, Run | None]:
+        """Does a bare network behave for all input sequences and update orders? If not, a stimulus that shows it."""
+        r, _, _ = self.explore_fastest(lambda order, seed: netlist_simulator(net, order, seed), rounds)
+        return r.ok, None if r.ok else self.from_trace(r)
+
     def measure(self, simulator: Callable[[str, int], StaticRedstoneSimulator], rounds: int = 3) -> tuple[int, int]:
         """(latency, settle time) seen in simulation: gt until the outputs stop changing, counted from an input
         change or the start of the shortest pulse, and from the end of any pulse. ``simulator(order, seed)``
@@ -228,19 +264,10 @@ class Task:
         """Exhaustive check of the module, isolation from its neighbours, and the linked stack."""
         if bad := placement_problems(f.circuit):            # e.g. a torch that hangs on the next copy
             return Verdict(False, f"cannot stand alone: {bad[0][1]} at {bad[0][0]}")
-        latency, settle = self.measure(
+        r, latency, settle = self.explore_fastest(
             lambda order, seed: StaticRedstoneSimulator(f.circuit, f.inputs, f.outputs, order=order, seed=seed))
-        r = None
-        while settle <= self.settle:
-            r = explicit.check(f.circuit, f.inputs, f.outputs, self.env(settle), max_states=MAX_STATES)
-            if r.ok or r.status != "refuted" or not r.trace:
-                break
-            settle += 1                                    # an unlucky update order is slower than those simulated
-        latency = max(latency, self.shortest + settle)
-        if r is None or not r.ok:
-            r = r or explicit.check(f.circuit, f.inputs, f.outputs, self.env(self.settle), max_states=MAX_STATES)
-            cex = self.from_trace(r)
-            return Verdict(False, r.reason or "too slow", r, cex, latency)
+        if not r.ok:
+            return Verdict(False, r.reason, r, self.from_trace(r), latency)
         cell = copies(f, dims, tiling)
         if cell is not None:
             links = [{"from": self.link[0], "to": self.link[1]}] if self.link else []
@@ -575,6 +602,7 @@ class IntegratorTask(Task):
             raise ValueError("every pulse of an integrator must last k times the same period")
         self.step, self.settle = int(next(iter(periods))), up[0][1].max_settle_gt
         self.shortest, self.analog_out = self.step, True
+        self.reset = [({self.up: 0, self.down: 15}, 25 * self.step)]
 
     def resting(self, x):
         return not (x[self.up] or x[self.down])
@@ -605,7 +633,7 @@ class IntegratorTask(Task):
 
     def prove(self, f, settle, timeout_s=60.0):
         return prove_integrator(f.circuit, f.inputs, f.outputs, self.up, self.down, self.out, self.step, self.settle,
-                                both=self.both, timeout_s=timeout_s)
+                                both=self.both, timeout_s=timeout_s, prepare=self.reset)
 
 
 def part_count(c: Circuit) -> int:
