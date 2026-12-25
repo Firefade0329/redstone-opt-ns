@@ -142,7 +142,8 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
           domains: Mapping[Coord, Iterable[BlockState]] | None = None,
           near: Sequence[Coord | None] | None = None, radius: int = 1, hint: Found | None = None,
           hint_cells: Mapping[int, Coord] | None = None, partial: bool = False, patience: float | None = None,
-          worth: Mapping[tuple[Any, ...], float] | None = None,
+          worth: Mapping[tuple[Any, ...], float] | None = None, seek: float = 0,
+          room: int | None = None,
           time_limit: float = 60.0, workers: int = 1, seed: int = 0, params: Mapping[str, Any] | None = None,
           name: str = "routed") -> tuple[str, Found | None, dict[str, Any]]:
     """(status, layout, statistics). ``near`` keeps a part within ``radius`` steps per axis of its cell
@@ -150,8 +151,11 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
 
     With ``partial=True`` wanted connections may be missing (nothing unwanted may appear): the solver then looks
     for as many as possible with as few blocks as possible, and ``missing`` in the statistics lists the rest,
-    ``nets`` the dust that carries each source; it stops ``patience`` seconds after the last improvement. ``worth`` says how many blocks a connection may cost,
-    in the notation of ``missing`` (20 for the others)."""
+    ``nets`` the dust that carries each source; it stops ``patience`` seconds after the last improvement.
+    ``worth`` says how many blocks a connection may cost, in the notation of ``missing`` (20 for the others).
+    ``seek`` spends up to that many seconds on the question whether fewer connections can be missing than in
+    ``hint``, before blocks are counted. If not, ``room`` asks for any other layout that is as complete and has
+    at most that many blocks of wiring, chosen at random."""
     t0 = time.monotonic()
     tiling = tiling or {"kind": "none"}
     if not supported(net, dims, tiling, domains):
@@ -480,6 +484,7 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
             lo, hi = span.get(q, (named[q], named[q]))
             b.m.add(x >= lo)
             b.m.add(x <= min(hi, 14))
+    orders = [*orders, *(([(i, 2, r)], [(i, 4, s)], 0) for i, r, s in net.orders)]
     for more, less, k in orders if exact else ():
         b.m.add(sum(loss[q] for q in more) >= sum(loss[q] for q in less) + k)
 
@@ -601,7 +606,8 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
         rng = random.Random(seed)
         prices = [(a, rng.randint(95, 105)) for table in wire.values() for a in table.values()]
         prices += [(a, rng.randint(0, 40)) for spots in put for a in spots.values()]
-        prices += [(a, round(100 * (worth or {}).get(k, 20))) for k, a in lacks.items()]
+        gaps = [(a, round(100 * (worth or {}).get(k, 20))) for k, a in lacks.items()]
+        prices += gaps
         b.m.minimize(sum(x * a for a, x in prices if not isinstance(a, bool)))
 
     # -- solve ----------------------------------------------------------------------------------------------
@@ -614,21 +620,54 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     for k, x in (params or {}).items():
         setattr(solver.parameters, k, x)
     build = time.monotonic() - t0
+    done = (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    status = cp_model.UNKNOWN
+
+    def start_from_solution() -> None:
+        full = [solver.value(b.m.get_int_var_from_proto_index(i)) for i in range(len(b.m.proto.variables))]
+        b.m.clear_hints()
+        for i, x in enumerate(full):
+            b.m.add_hint(b.m.get_int_var_from_proto_index(i), x)
+
     if hint and partial:
         # the blocks alone do not make a solution; find the labels that go with them, so that the search starts there
         solver.parameters.fix_variables_to_their_hinted_value = True
-        if solver.solve(b.m) in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            full = [solver.value(b.m.get_int_var_from_proto_index(i)) for i in range(len(b.m.proto.variables))]
-            b.m.clear_hints()
-            for i, x in enumerate(full):
-                b.m.add_hint(b.m.get_int_var_from_proto_index(i), x)
+        known = solver.solve(b.m) in done
         solver.parameters.fix_variables_to_their_hinted_value = False
+        if known:
+            start_from_solution()
+            now = sum(x for a, x in gaps if solver.boolean_value(a))
+            blocks = [a for table in wire.values() for a in table.values() if a is not False]
+            used = sum(a is True or solver.boolean_value(a) for a in blocks)
+        if known and seek and now:
+            # first the plain question whether fewer connections can be missing; "no" often comes at once
+            ask = b.m.clone()
+            ask.clear_objective()
+            ask.add(sum(x * a for a, x in gaps) < now)
+            ask.add(sum(blocks) <= used + 12)
+            solver.parameters.max_time_in_seconds = seek
+            if solver.solve(ask) in done:
+                start_from_solution()
+            elif room is not None:
+                ask = b.m.clone()
+                ask.clear_objective()
+                ask.clear_hints()
+                ask.add(sum(x * a for a, x in gaps) <= now)
+                ask.add(sum(blocks) <= max(used, room))
+                for a in (a for spots in put for a in spots.values() if not isinstance(a, bool)):
+                    if rng.random() < .3:
+                        ask.add_hint(a, rng.random() < .3)
+                solver.parameters.randomize_search = True
+                solver.parameters.max_time_in_seconds = 2
+                status = solver.solve(ask)
+                solver.parameters.randomize_search = False
         solver.parameters.max_time_in_seconds = max(0.1, time_limit - (time.monotonic() - t0 - build))
     warm = time.monotonic() - t0 - build
-    status = solver.solve(b.m, _Patience(patience) if patience else None)
+    if status not in done:
+        status = solver.solve(b.m, _Patience(patience) if patience else None)
     stats = {"variables": len(b.m.proto.variables), "constraints": len(b.m.proto.constraints),
              "conflicts": solver.num_conflicts, "build_s": round(build, 2), "warm_s": round(warm, 2), "wall_s": round(time.monotonic() - t0, 2)}
-    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+    if status not in done:
         return solver.status_name(status), None, stats
 
     on = lambda a: a is True or (a is not False and solver.boolean_value(a))  # noqa: E731

@@ -20,7 +20,7 @@ from src.solver.anneal import Found, InPort, OutPort
 from src.solver.cpsat_layout import LayoutCompressor, embed
 from src.solver.cpsat_route import route
 from src.solver.grow import LayoutGrower
-from src.solver.place_route import Netlist, loss_ranges, repeater_variants, search_netlists, wiring_effort
+from src.solver.place_route import Netlist, loss_orders, loss_ranges, repeater_variants, search_netlists, wiring_effort
 
 ROOT = Path(__file__).parents[1]
 INVERTERS = Netlist([["TORCH", 1, [[2, 0]], 0, [], 0], ["TORCH", 1, [[0, 0]], 0, [], 0]], [[[1, 0]]],
@@ -171,6 +171,22 @@ def test_loss_ranges_keep_every_combination_working():
     r = loss_ranges(net, works, top=6)
     ranges = {(f, s): (lo, hi) for _, f, s, lo, hi in r.slack}
     assert ranges[2, 1] == (0, 3) and ranges[4, 2] == (0, 6)
+
+
+def test_loss_orders_need_a_network_that_only_switches():
+    """A AND NOT B: any losses do as long as B is not weaker than A. The difference of two levels has no such rule."""
+    net = Netlist([["COMP_SUB", 1, [[1, 0]], 0, [[2, 0]], 0]], [[[0, 0]]], inputs=("A", "B"), outputs=("Y",))
+    level = lambda m, a, b: max(max(a - m.parts[0][2][0][1], 0) - max(b - m.parts[0][4][0][1], 0), 0)  # noqa: E731
+    switch = lambda m: all((level(m, a, b) > 0) == (a > b) for a in (0, 15) for b in (0, 15))  # noqa: E731
+    m = loss_orders(net, switch)
+    assert m.orders == [[0, 1, 2]] and m.slack == [[0, 2, 1, 0, 5], [0, 4, 2, 0, 5]]
+    assert loss_orders(net, lambda m: level(m, 9, 4) == 5) is None
+    # the placer keeps to the rule even if the wire to the side has to be the longer one
+    box = (3, 3, 4)
+    for seed in range(3):
+        f = embed(m, box, [InPort("A"), InPort("B")], [OutPort("Y")], exact=True, seed=seed).found
+        got = network_of(f.circuit, f.inputs, f.outputs).parts[0]
+        assert got[2][0][1] >= got[4][0][1]
 
 
 def test_repeater_variants_stay_well_formed():

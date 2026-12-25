@@ -11,6 +11,7 @@ has checked it.
 from __future__ import annotations
 
 import copy
+import random
 import json
 import os
 import subprocess
@@ -46,6 +47,8 @@ class Netlist:
     tolerance: float = 1.0
     #: [part, 2 (rear) or 4 (side), source, lowest, highest]: dust losses that may be mixed freely
     slack: list[list[int]] = field(default_factory=list)
+    #: [comparator, rear source, side source]: the loss at the rear has to be at least the one at the side
+    orders: list[list[int]] = field(default_factory=list)
 
     def locks_are_direct(self) -> bool:
         """A part that locks a repeater points straight at its side, so nothing else can read that part."""
@@ -176,6 +179,27 @@ def loss_ranges(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, li
             else:
                 growing.discard((q, d))
     return replace(net, slack=[[i, f, net.parts[i][f][k][0], lo[i, f, k], hi[i, f, k]] for i, f, k in pins])
+
+
+def loss_orders(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, tries: int = 150, seed: int = 0
+                ) -> Netlist | None:
+    """A looser alternative to ``loss_ranges`` for networks that only switch on and off: any losses up to ``top`` as
+    long as no signal is weaker at the side of a comparator than those at its rear. ``None`` when a random choice of
+    such losses fails."""
+    rng, comps = random.Random(seed), [i for i, p in enumerate(net.parts) if p[0].startswith("COMP")]
+    for k in range(tries):
+        m = replace(net, parts=copy.deepcopy(net.parts))
+        for i in comps:
+            _, _, rear, _, side, _ = m.parts[i]
+            for e in side:
+                e[1] = rng.randint(0, top) if k else 0
+            low = max((loss for _, loss in side), default=0)
+            for e in rear:
+                e[1] = rng.randint(low, top) if k else low
+        if not works(m):
+            return None
+    return replace(net, slack=[[i, f, s, 0, top] for i in comps for f in (2, 4) for s, _ in net.parts[i][f]],
+                   orders=[[i, r, s] for i in comps for r, _ in net.parts[i][2] for s, _ in net.parts[i][4]])
 
 
 @dataclass
