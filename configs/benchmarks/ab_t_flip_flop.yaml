@@ -1,0 +1,33 @@
+# Benchmark 3.1, one block wide: slices A and B alternate, B is A mirrored along z.
+name: ab_t_flip_flop
+mode: sequential_fsm
+lattice:
+  type: ab_tileable_1d
+  basis:
+  - [2, 0, 0]
+  ab_transform: mirror_z
+  bounding_hint: {max_y: 8, max_z: 12}
+ports:
+  inputs:
+  - {name: CLK, coord: [0, 1, 0], domain: binary_15}
+  outputs:
+  - {name: Q, coord: [0, 1, 5], domain: binary_15}
+fsm:
+  states: [S0, S1]
+  hold_inputs: {CLK: 0}
+  outputs:
+    S0: {Q: 0}
+    S1: {Q: 15}
+  transitions:
+  - from: S0
+    to: S1
+    input_waveforms:
+    - {port: CLK, pulse_widths_gt: [4, 6, 10, 20], max_settle_gt: 16}
+  - from: S1
+    to: S0
+    input_waveforms:
+    - {port: CLK, pulse_widths_gt: [4, 6, 10, 20], max_settle_gt: 16}
+objectives:
+- {metric: stack_volume, weight: 100}
+- {metric: max_latency_gt, weight: 10}
+- {metric: component_count, weight: 1}

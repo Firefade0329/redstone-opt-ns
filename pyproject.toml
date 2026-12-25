@@ -18,6 +18,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "hypothesis", "maturin"]
+# only for `python -m src.meta_agent.orchestrator --llm`
+llm = ["anthropic>=1.0"]
 
 [tool.setuptools.packages.find]
 include = ["src*"]

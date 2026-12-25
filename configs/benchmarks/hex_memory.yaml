@@ -1,0 +1,119 @@
+# Benchmark 3.2: one hexadecimal digit. A pulse on WE stores the signal strength at D; without it Q keeps its level
+# whatever D does. "*" stands for every state.
+name: hex_memory
+mode: sequential_fsm
+lattice:
+  type: none
+  basis: []
+  bounding_hint: {max_x: 6, max_y: 5, max_z: 6}
+ports:
+  inputs:
+  - {name: D, coord: [0, 1, 0], domain: analog_15}
+  - {name: WE, coord: [2, 1, 0], domain: binary_15}
+  outputs:
+  - {name: Q, coord: [0, 1, 5], domain: analog_15}
+fsm:
+  states: [L0, L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, L13, L14, L15]
+  hold_inputs: {D: 0, WE: 0}
+  outputs:
+    L0: {Q: 0}
+    L1: {Q: 1}
+    L2: {Q: 2}
+    L3: {Q: 3}
+    L4: {Q: 4}
+    L5: {Q: 5}
+    L6: {Q: 6}
+    L7: {Q: 7}
+    L8: {Q: 8}
+    L9: {Q: 9}
+    L10: {Q: 10}
+    L11: {Q: 11}
+    L12: {Q: 12}
+    L13: {Q: 13}
+    L14: {Q: 14}
+    L15: {Q: 15}
+  transitions:
+  - from: '*'
+    to: L0
+    static_inputs: {D: 0}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L1
+    static_inputs: {D: 1}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L2
+    static_inputs: {D: 2}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L3
+    static_inputs: {D: 3}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L4
+    static_inputs: {D: 4}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L5
+    static_inputs: {D: 5}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L6
+    static_inputs: {D: 6}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L7
+    static_inputs: {D: 7}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L8
+    static_inputs: {D: 8}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L9
+    static_inputs: {D: 9}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L10
+    static_inputs: {D: 10}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L11
+    static_inputs: {D: 11}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L12
+    static_inputs: {D: 12}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L13
+    static_inputs: {D: 13}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L14
+    static_inputs: {D: 14}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+  - from: '*'
+    to: L15
+    static_inputs: {D: 15}
+    input_waveforms:
+    - {port: WE, pulse_widths_gt: [10, 20], max_settle_gt: 20}
+objectives:
+- {metric: stack_volume, weight: 100}
+- {metric: max_latency_gt, weight: 10}
+- {metric: component_count, weight: 1}

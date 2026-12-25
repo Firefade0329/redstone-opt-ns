@@ -53,6 +53,62 @@ pub struct NetJob {
     start: Option<Vec<RawPart>>,
     #[serde(default)]
     start_out: Vec<Vec<(u8, u8)>>,
+    /// a sketch: what is given about the first parts and about the outputs, the rest is free
+    #[serde(default)]
+    mask: Vec<PartMask>,
+    #[serde(default)]
+    mask_out: Vec<PinMask>,
+}
+
+/// Loss 255 leaves the dust loss of a given wire open.
+#[derive(Deserialize, Clone)]
+struct PinMask {
+    must: Vec<(u8, u8)>,
+    /// further sources allowed
+    open: bool,
+    /// constant level, null = open
+    #[serde(default)]
+    cons: Option<u8>,
+}
+#[derive(Deserialize, Clone)]
+struct PartMask {
+    /// allowed kinds in the order TORCH, REPEATER, COMP_CMP, COMP_SUB
+    kinds: [bool; 4],
+    /// 0 = open
+    delay: u8,
+    rear: PinMask,
+    side: PinMask,
+}
+impl PinMask {
+    /// Sources are numbered in the job: parts first, then ports.
+    fn apply(&self, e: &mut [u8; MAXN], cons: Option<&mut u8>) {
+        let mut r = if self.open { *e } else { [ABSENT; MAXN] };
+        for &(s, l) in &self.must {
+            r[s as usize] = if l != 255 { l } else if e[s as usize] != ABSENT { e[s as usize] } else { 0 };
+        }
+        *e = r;
+        if let (Some(c), Some(w)) = (cons, self.cons) {
+            *c = w;
+        }
+    }
+}
+/// Put back everything the sketch fixes.
+fn enforce(st: &mut State, job: &NetJob) {
+    const ORDER: [Kind; 4] = [Kind::Torch, Kind::Rep, Kind::Cmp, Kind::Sub];
+    for (p, m) in st.parts.iter_mut().zip(&job.mask) {
+        let i = ORDER.iter().position(|k| *k == p.kind).unwrap();
+        if !m.kinds[i] {
+            p.kind = (1..4).map(|d| (i + d) % 4).find(|&j| m.kinds[j]).map_or(p.kind, |j| ORDER[j]);
+        }
+        if m.delay > 0 {
+            p.delay = m.delay;
+        }
+        m.rear.apply(&mut p.rear, Some(&mut p.rc));
+        m.side.apply(&mut p.side, Some(&mut p.sc));
+    }
+    for (o, m) in st.outs.iter_mut().zip(&job.mask_out) {
+        m.apply(o, None);
+    }
 }
 fn six() -> u64 { 6 }
 fn two() -> f64 { 2.0 }
@@ -286,6 +342,7 @@ fn worker(job: &NetJob, modes: &[Mode], seed: u64, stop: &AtomicBool, evals: &At
                 st.outs[o][rng.below(nc)] = 0;
             }
         }
+        enforce(&mut st, job);
         let mut cur = f64::INFINITY;
         let cool = (job.t_lo / job.t_hi).powf(1.0 / job.sweep as f64);
         let mut temp = job.t_hi;
@@ -337,6 +394,7 @@ fn worker(job: &NetJob, modes: &[Mode], seed: u64, stop: &AtomicBool, evals: &At
                     }
                 }
             }
+            enforce(&mut st, job);
             legalise(&mut st, nc, np);
             let limit = if cur.is_finite() { cur - temp * rng.unit().max(1e-12).ln() } else { f64::INFINITY };
             let w = weight(&st, n);
@@ -347,7 +405,8 @@ fn worker(job: &NetJob, modes: &[Mode], seed: u64, stop: &AtomicBool, evals: &At
             build(&st, np, &mut net);
             let cands: Vec<Vec<Cand>> = (0..k_out).map(|o| {
                 let mut v = vec![(reads(&st.outs[o], 0, n), 0)];
-                for i in 0..nc {
+                let given = job.mask_out.get(o).map_or(false, |m| !m.open || !m.must.is_empty());
+                for i in 0..if given { 0 } else { nc } {
                     let mut r = Reads::EMPTY;
                     r.add(i as u8, 0);
                     v.push((r, 0));

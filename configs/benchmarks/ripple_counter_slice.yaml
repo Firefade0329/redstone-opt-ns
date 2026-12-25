@@ -1,0 +1,35 @@
+# Benchmark 4.1 (counter variant): one bit of a stackable modulo 2^N counter. N copies along x count the pulses on
+# the first clock input: the output of a slice is the clock of the next one.
+name: ripple_counter_slice
+mode: sequential_fsm
+lattice:
+  type: lattice_1d
+  basis:
+  - [4, 0, 0]
+  bounding_hint: {max_y: 6, max_z: 8}
+  carry_links:
+  - {from: Q, to: CLK}
+ports:
+  inputs:
+  - {name: CLK, coord: [0, 1, 0], domain: binary_15}
+  outputs:
+  - {name: Q, coord: [3, 1, 0], domain: binary_15}
+fsm:
+  states: [S0, S1]
+  hold_inputs: {CLK: 0}
+  outputs:
+    S0: {Q: 0}
+    S1: {Q: 15}
+  transitions:
+  - from: S0
+    to: S1
+    input_waveforms:
+    - {port: CLK, pulse_widths_gt: [4, 6, 10, 20], max_settle_gt: 16}
+  - from: S1
+    to: S0
+    input_waveforms:
+    - {port: CLK, pulse_widths_gt: [4, 6, 10, 20], max_settle_gt: 16}
+objectives:
+- {metric: stack_volume, weight: 100}
+- {metric: max_latency_gt, weight: 10}
+- {metric: component_count, weight: 1}

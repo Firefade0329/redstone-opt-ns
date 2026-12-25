@@ -1,0 +1,42 @@
+# Modulo-4 counter as one module: every clock pulse of 4 to 20 gt adds one to the binary number Q1 Q0.
+name: mod4_counter
+mode: sequential_fsm
+lattice:
+  type: none
+  basis: []
+  bounding_hint: {max_x: 7, max_y: 6, max_z: 8}
+ports:
+  inputs:
+  - {name: CLK, coord: [0, 1, 0], domain: binary_15}
+  outputs:
+  - {name: Q0, coord: [0, 1, 5], domain: binary_15}
+  - {name: Q1, coord: [3, 1, 5], domain: binary_15}
+fsm:
+  states: [N0, N1, N2, N3]
+  hold_inputs: {CLK: 0}
+  outputs:
+    N0: {Q0: 0, Q1: 0}
+    N1: {Q0: 15, Q1: 0}
+    N2: {Q0: 0, Q1: 15}
+    N3: {Q0: 15, Q1: 15}
+  transitions:
+  - from: N0
+    to: N1
+    input_waveforms:
+    - {port: CLK, pulse_widths_gt: [4, 6, 10, 20], max_settle_gt: 24}
+  - from: N1
+    to: N2
+    input_waveforms:
+    - {port: CLK, pulse_widths_gt: [4, 6, 10, 20], max_settle_gt: 24}
+  - from: N2
+    to: N3
+    input_waveforms:
+    - {port: CLK, pulse_widths_gt: [4, 6, 10, 20], max_settle_gt: 24}
+  - from: N3
+    to: N0
+    input_waveforms:
+    - {port: CLK, pulse_widths_gt: [4, 6, 10, 20], max_settle_gt: 24}
+objectives:
+- {metric: stack_volume, weight: 100}
+- {metric: max_latency_gt, weight: 10}
+- {metric: component_count, weight: 1}

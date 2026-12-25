@@ -63,13 +63,15 @@ def runs_json(runs: Sequence[Run], ins: Sequence[str], outs: Sequence[str]) -> l
                       for s in r.segments]} for r in runs]
 
 
-def _call(command: str, job: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _call(command: str, job: Mapping[str, Any], log: list[str] | None = None) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(job, f)
     try:
         res = subprocess.run([str(binary()), command, f.name], capture_output=True, text=True)
         if res.returncode:
             raise RuntimeError(f"{command} failed: {res.stderr[-2000:]}")
+        if log is not None:
+            log += res.stderr.splitlines()
     finally:
         os.unlink(f.name)
     return [json.loads(line) for line in res.stdout.splitlines()]
@@ -115,8 +117,9 @@ class PlaceJob:
     options: Mapping[str, Any] = field(default_factory=dict)
 
 
-def place(job: PlaceJob, name: str = "placed") -> list[Found]:
-    """Layouts with the behaviour of one of the netlists, cheapest last."""
+def place(job: PlaceJob, name: str = "placed", log: list[str] | None = None) -> list[Found]:
+    """Layouts with the behaviour of one of the netlists, cheapest last. With the option ``verbose`` the lowest
+    cost of every round goes to ``log``; a missing connection costs 5."""
     ins, outs = [p.name for p in job.inputs], [p.name for p in job.outputs]
     data: dict[str, Any] = {
         "dims": list(job.dims), "tiling": dict(job.tiling), "palette": dict(job.palette),
@@ -130,7 +133,7 @@ def place(job: PlaceJob, name: str = "placed") -> list[Found]:
         data["link"] = [[outs.index(job.link[0]), ins.index(job.link[1])]]
     shape = AnnealJob(job.dims, job.inputs, job.outputs, job.runs)
     res = []
-    for o in _call("layout", data):
+    for o in _call("layout", data, log):
         f = _parse(o, shape, name)
         f.stats["netlist"] = o["netlist"]
         res.append(f)

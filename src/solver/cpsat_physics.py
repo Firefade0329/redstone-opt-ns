@@ -1287,7 +1287,8 @@ class WaveCase:
 
     ``start`` and ``end`` name resting states; cases with the same name share the same state. At instant 0
     the resting state sees ``waveform[0]``. ``expect[k]`` constrains the outputs at instant k. With ``end``
-    the last instant must be exactly that resting state."""
+    the last instant must be exactly that resting state. A state that is a cycle can be left in any of its
+    phases and entered in any."""
 
     start: str
     waveform: tuple[dict[str, int], ...]
@@ -1297,14 +1298,21 @@ class WaveCase:
 
 @dataclass(frozen=True)
 class RestState:
-    """A resting state: held inputs and the outputs shown meanwhile."""
+    """A resting state: held inputs and the outputs shown meanwhile.
+
+    With ``period_rt`` > 1 the state is a cycle of that many redstone ticks instead of a fixed point (a pulse
+    running around a ring). An output that is 0 then stays 0 in all phases, any other level is shown in at
+    least one phase."""
 
     inputs: dict[str, int]
     outputs: dict[str, int] = field(default_factory=dict)
+    period_rt: int = 1
 
 
 @dataclass
 class Problem:
+    """In a ``finite_stack`` the ports of single copies are called ``A@k``; a plain name means every copy."""
+
     inputs: list[PortSpec]
     outputs: list[PortSpec]
     steady: list[SteadyCase] = field(default_factory=list)
@@ -1358,7 +1366,8 @@ def half_box(voxels: Iterable[Coord], box: Coord, axes: str = "xz") -> list[Coor
 
 def post_problem(enc: Encoder, p: Problem, race: str = "basic",
                  steady: Sequence[SteadyCase] | None = None) -> dict[str, World]:
-    """Create all worlds of a problem. Returns the resting-state worlds by name."""
+    """Create all worlds of a problem. Returns the resting-state worlds by name; the phases of a cycle are
+    called ``name``, ``name~1``, ``name~2``, ..."""
     for x, y in p.swappable:
         at = [enc.s.inputs[n].at for n in (x, y)]
         rank = {v: i for i, v in enumerate(enc.s.voxels)}
@@ -1377,35 +1386,90 @@ def post_problem(enc: Encoder, p: Problem, race: str = "basic",
                     for k, slow in enumerate(enc.latency):
                         enc.b.imply([a, db[(r, v)][k + 1]], slow)
     reps = range(len(enc.s.tiling.reps))
-    every = lambda out: {f"{n}@{r}": x for n, x in out.items() for r in reps}  # noqa: E731
+    each = lambda inputs: [{n.partition("@")[0]: x for n, x in inputs.items()  # noqa: E731
+                            if n.partition("@")[2] in ("", str(r))} for r in reps]
+    every = lambda out: {m: x for n, x in out.items()  # noqa: E731
+                         for m in ([n] if "@" in n else [f"{n}@{r}" for r in reps])}
     for i, c in enumerate(cases):
-        w = enc.world(f"case{i}", c.inputs)
+        w = enc.world(f"case{i}", each(c.inputs))
         enc.steady(w)
         enc.require(w, every(c.outputs), min_high=p.min_high)
-    rest: dict[str, World] = {}
+    # history of each state: the last ``period_rt`` worlds are its phases
+    past: dict[str, list[World]] = {}
     for tag, st in p.states.items():
-        rest[tag] = enc.world(f"rest_{tag}", st.inputs)
-        enc.steady(rest[tag])
-        enc.require(rest[tag], every(st.outputs), min_high=p.min_high)
+        if st.period_rt > 1:
+            past[tag] = _cycle(enc, tag, each(st.inputs), st.period_rt, race)
+            phases = past[tag][-st.period_rt:]
+            for name, x in every(st.outputs).items():
+                seen = [enc.b.bool() if x else True for _ in phases]
+                enc.b.clause(*seen)
+                for w, a in zip(phases, seen):
+                    enc.require(w, {name: x}, a, min_high=p.min_high)
+        else:
+            w = enc.world(f"rest_{tag}", each(st.inputs))
+            enc.steady(w)
+            enc.require(w, every(st.outputs), min_high=p.min_high)
+            past[tag] = [w]
+    chains: dict[tuple, list[World]] = {}              # waves with a common beginning share its worlds
     for i, c in enumerate(p.waves):
-        w0 = rest[c.start]
-        chain = [enc.world(f"wave{i}.0", c.waveform[0], state=w0) if c.waveform[0] != p.states[c.start].inputs else w0]
-        enc.start(chain[0])
-        for k in range(1, len(c.waveform)):
-            chain.append(enc.step(chain[-1], c.waveform[k], f"wave{i}.{k}", race, before=chain[-2] if k > 1 else None))
-        for w, want in zip(chain, c.expect):
-            if want:
-                enc.require(w, every(want), min_high=p.min_high)
-        if c.end is not None:
-            _same_state(enc, chain[-1], rest[c.end])
-    return rest
+        period, first = p.states[c.start].period_rt, tuple(sorted(c.waveform[0].items()))
+        for phase in range(period):
+            key = (c.start, phase, first)
+            if key not in chains:
+                if period > 1:
+                    at = len(past[c.start]) - period + phase
+                    old = past[c.start][:at]
+                    chains[key] = [*old, enc.step(old[-1], each(c.waveform[0]), f"wave{i}.{phase}.0", race, old[-2])]
+                else:
+                    rest = past[c.start][0]
+                    same = c.waveform[0] == p.states[c.start].inputs
+                    w = rest if same else enc.world(f"wave{i}.0", each(c.waveform[0]), state=rest)
+                    if not same:
+                        enc.start(w)
+                    chains[key] = [w]
+            skip = len(chains[key]) - 1                # worlds before instant 0
+            for k in range(1, len(c.waveform)):
+                chain = chains[key]
+                key = (*key, tuple(sorted(c.waveform[k].items())))
+                if key not in chains:
+                    chains[key] = [*chain, enc.step(chain[-1], each(c.waveform[k]), f"wave{i}.{phase}.{k}", race,
+                                                    before=chain[-2] if len(chain) > 1 else None)]
+            chain = chains[key]
+            for w, want in zip(chain[skip:], c.expect):
+                if want:
+                    enc.require(w, every(want), min_high=p.min_high)
+            if c.end is not None:
+                goals = past[c.end][-p.states[c.end].period_rt:]
+                into = [enc.b.bool() for _ in goals] if len(goals) > 1 else [True]
+                enc.b.clause(*into)
+                for w, a in zip(goals, into):
+                    _same_state(enc, chain[-1], w, a)
+    return {f"{tag}~{k}" if k else tag: w for tag, ws in past.items()
+            for k, w in enumerate(ws[-p.states[tag].period_rt:])}
 
 
-def _same_state(enc: Encoder, w: World, rest: World) -> None:
+def _cycle(enc: Encoder, tag: str, inputs: Sequence[Mapping[str, int]], period: int, race: str) -> list[World]:
+    """Worlds of a state that repeats after ``period`` steps, unrolled until no trace of a tick booked
+    before the first one is left (a repeater keeps one for four steps)."""
+    w = enc.world(f"rest_{tag}", inputs)
+    for q in enc.s.sites:
+        if enc.rep[q] is not False:
+            w.cnt[q] = [False, *(enc.b.bool() for _ in range(4)), False]
+    out = [w]
+    for k in range(1, max(period, 2 if race == "basic" else 5) + period):
+        out.append(enc.step(out[-1], inputs, f"rest_{tag}.{k}", race, before=out[-2] if k > 1 else None))
+    _same_state(enc, out[period], w)
+    return out
+
+
+def _same_state(enc: Encoder, w: World, rest: World, *when: Lit) -> None:
+    b = enc.b
     for q in enc.s.sites:
         if enc.timed[q] is not False:
-            enc.b.same(w.a[q], rest.a[q], enc.timed[q])
-            enc.b.forbid(enc.b.or_(*w.cnt.get(q, ())))
+            b.same(w.a[q], rest.a[q], enc.timed[q], *when)
+            for x, y in zip(w.cnt.get(q, ()), rest.cnt.get(q, ())):
+                b.imply([*when, x], y)
+                b.imply([*when, y], x)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -1421,14 +1485,21 @@ def _wrong(port: PortSpec, want: int, got: int, min_high: int) -> bool:
     return want != got
 
 
-def _load(sim: StaticRedstoneSimulator, levels: Mapping[Coord, int], inputs: Mapping[str, int]) -> None:
+def _load(sim: StaticRedstoneSimulator, levels: Mapping[Coord, int], inputs: Mapping[str, int],
+          pending: Mapping[Coord, int] | None = None) -> None:
+    """``pending``: redstone ticks until a repeater fires; other late parts are due in the next one."""
     n = len(sim.net.comps)
     out = [levels[c.coord] for c in sim.net.comps]
     ports = [int(inputs.get(p, 0)) for p in sim.net.ports]
-    sim.state = SimState(0, out, [None] * n, [0] * n, [0] * n, sim.solve_dust(out, ports), ports, [[] for _ in range(n)])
+    due = [2 * k if (k := (pending or {}).get(c.coord)) else None for c in sim.net.comps]
+    st = SimState(0, out, due, [0] * n, [0] * n, sim.solve_dust(out, ports), ports, [[] for _ in range(n)])
+    st.prio = [sim._priority(st, c) for c in sim.net.comps]
+    sim._notify(st, range(n), frozenset())
+    sim.state = st
 
 
-def _load_vanilla(w: VanillaWorld, levels: Mapping[Coord, int], inputs: Mapping[str, int]) -> None:
+def _load_vanilla(w: VanillaWorld, levels: Mapping[Coord, int], inputs: Mapping[str, int],
+                  pending: Mapping[Coord, int] | None = None) -> None:
     w.port_level.update({k: int(v) for k, v in inputs.items()})
     for c, x in levels.items():
         p = add_coord(c, w.origin)
@@ -1440,6 +1511,12 @@ def _load_vanilla(w: VanillaWorld, levels: Mapping[Coord, int], inputs: Mapping[
                 w.comp_out[p] = x
         elif p in w.dust:
             w.dust[p] = x
+    for c in levels:
+        p = add_coord(c, w.origin)
+        if w.kind(p) in TIMED:
+            if k := (pending or {}).get(c):
+                w.schedule_tick(p, 2 * k, 0)
+            w.neighbor_changed(p)
 
 
 _ORIGINS: tuple[Coord, ...] = ((0, 0, 0), (5, 3, 11), (-7, 1, 6))
@@ -1497,36 +1574,48 @@ def check_steady(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence
 
 
 def check_waves(circuit: Circuit, problem: Problem, states: Mapping[str, Mapping[Coord, int]], seeds: int = 6,
-                physics: PhysicsConfig | None = None) -> list[str]:
-    """Replay every ``WaveCase`` from its resting state in both simulators."""
+                physics: PhysicsConfig | None = None,
+                pending: Mapping[str, Mapping[Coord, int]] | None = None) -> list[str]:
+    """Replay every ``WaveCase`` from its resting state in both simulators, cycles from each of their phases.
+    Resting states without a wave are watched for a while. ``pending`` holds the ticks repeaters have booked
+    in a phase of a cycle."""
     ins, outs = problem.inputs, problem.outputs
     by = {p.name: p for p in outs}
-    for i, c in enumerate(problem.waves):
-        rest = problem.states[c.start].inputs
-        for run in range(seeds + len(_ORIGINS)):
+    named = lambda m, ports: {p.name: m[k] for p in ports  # noqa: E731
+                              if (k := p.name if p.name in m else p.name.partition("@")[0]) in m}
+    period = {tag: st.period_rt for tag, st in problem.states.items()}
+    phase = lambda tag, k: f"{tag}~{k % period[tag]}" if k % period[tag] else tag  # noqa: E731
+    timed = {p for p, b in circuit.blocks.items() if b.block_type in TIMED}
+    idle = [WaveCase(tag, (st.inputs,) * (2 * st.period_rt + 5), (), tag) for tag, st in problem.states.items()]
+    for i, c in enumerate([*problem.waves, *idle]):
+        what = f"wave {i}" if i < len(problem.waves) else f"state {c.start}"
+        rest = named(problem.states[c.start].inputs, ins)
+        for run in range((seeds + len(_ORIGINS)) * period[c.start]):
+            run, k0 = divmod(run, period[c.start])
+            cyclic = period[c.start] > 1                      # inputs then change together with a due tick
+            tag = phase(c.start, k0 - 1) if cyclic else c.start
             if run < seeds:
                 sim: Any = StaticRedstoneSimulator(circuit, ins, outs, physics, order="random" if run else "fifo", seed=run)
-                _load(sim, states[c.start], rest)
+                _load(sim, states[tag], rest, (pending or {}).get(tag))
             else:
                 sim = VanillaWorld(circuit, ins, outs, physics, origin=_ORIGINS[run - seeds])
-                _load_vanilla(sim, states[c.start], rest)
-            sim.step(c.waveform[0])
+                _load_vanilla(sim, states[tag], rest, (pending or {}).get(tag))
             for k in range(len(c.waveform)):
-                if k:
+                if k or cyclic:
                     sim.step()
-                    sim.step(c.waveform[k])
+                sim.step(named(c.waveform[k], ins))
                 want = c.expect[k] if k < len(c.expect) else None
-                for n, x in (want or {}).items():
+                for n, x in named(want or {}, outs).items():
                     got = sim.outputs()[n]
                     if _wrong(by[n], x, got, problem.min_high):
-                        return [f"wave {i} run {run} instant {k}: {n}={got}, expected {x}"]
+                        return [f"{what} run {run} instant {k}: {n}={got}, expected {x}"]
             if c.end is not None:
                 now = ({x.coord: sim.state.out[x.index] for x in sim.net.comps} if run < seeds else
-                       {p: v for p, v in sim.levels().items() if circuit.get(p).block_type in TIMED})
-                want = states[c.end]
-                diff = {p: (v, want[p]) for p, v in now.items() if want[p] != v}
-                if diff:
-                    return [f"wave {i} run {run}: ends in {diff} instead of state {c.end}"]
+                       {p: v for p, v in sim.levels().items() if p in timed})
+                diffs = [{p: (v, goal[p]) for p, v in now.items() if goal[p] != v}
+                         for goal in (states[phase(c.end, k)] for k in range(period[c.end]))]
+                if all(diffs):
+                    return [f"{what} run {run}: ends in {min(diffs, key=len)} instead of state {c.end}"]
     return []
 
 
@@ -1539,7 +1628,10 @@ class Solution:
     inputs: list[PortSpec]
     outputs: list[PortSpec]
     objective: float
+    #: levels of every cell in the resting states (world positions if the search box was a finite stack)
     states: dict[str, dict[Coord, int]] = field(default_factory=dict)
+    #: redstone ticks until a repeater fires, for the phases of cycles
+    pending: dict[str, dict[Coord, int]] = field(default_factory=dict)
 
     def to_circuit(self, **meta: Any) -> Circuit:
         """The circuit with its ports (and ``meta``) stored in the metadata."""
@@ -1677,8 +1769,11 @@ def synthesize(spec: CircuitSpec | Problem, box: Coord, lattice: Tiling | None =
 
         def read(solver: Any) -> Solution:
             ins, outs = s.ports(solver)
-            states = {tag: {q[1]: _read(solver, w.a[q]) for q in s.sites if q[0] == 0} for tag, w in rest.items()}
-            return Solution(s.circuit(solver, prob.name), ins, outs, 0.0, states)
+            seen = {q: tiling.reps[q[0]](q[1]) for q in s.sites if tiling.stack or q[0] == 0}
+            states = {tag: {p: _read(solver, w.a[q]) for q, p in seen.items()} for tag, w in rest.items()}
+            pending = {tag: {p: k for q, p in seen.items() for k, a in enumerate(w.cnt.get(q, ())) if s.value(a, solver)}
+                       for tag, w in rest.items()}
+            return Solution(s.circuit(solver, prob.name), ins, outs, 0.0, states, pending)
 
         missing: list[SteadyCase] = []
 
@@ -1692,7 +1787,12 @@ def synthesize(spec: CircuitSpec | Problem, box: Coord, lattice: Tiling | None =
                     return ["missing rows"]
             res = check_steady(sol.circuit, sol.inputs, sol.outputs, rows, prob.min_high,
                                tiling if not tiling.stack else None, physics=physics, ends=ends) if rows else []
-            return res or (check_waves(sol.circuit, p, sol.states, physics=physics) if prob.waves else [])
+            if res or not prob.states:
+                return res
+            world = sol.circuit
+            if tiling.stack:
+                world, p.inputs, p.outputs = tiling.build(world), tiling.ports(sol.inputs), tiling.ports(sol.outputs)
+            return check_waves(world, p, sol.states, physics=physics, pending=sol.pending)
 
         cb = _Incumbents(read, check, on_solution, bool(objective))
         solver = cp_model.CpSolver()
