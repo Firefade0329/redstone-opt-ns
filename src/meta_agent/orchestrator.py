@@ -31,7 +31,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from itertools import islice
+from itertools import islice, zip_longest
 from pathlib import Path
 from statistics import median
 from typing import Any, Protocol
@@ -123,17 +123,21 @@ def recipe(net: Netlist) -> tuple[str, ...]:
 
 def placeable(known: Iterable[Known], cap: int | None = None, parts: int | None = None,
               doubt: Mapping[tuple[str, ...], int] | None = None) -> list[Known]:
-    """Networks worth placing, best first. Sensitive ones are left out when there are enough tolerant ones.
+    """Networks worth placing, best first. Sensitive ones are left out when there are enough tolerant ones, unless
+    they do with far fewer parts: then the two kinds take turns.
     ``doubt`` counts per recipe the layouts that Z3 could not prove: such races come from the parts and not from
     the geometry, so other recipes get their turn."""
     doubt = doubt or {}
     ok = [k for k in known if k.fails < 3 and k.sound is not False and (cap is None or k.latency_gt <= cap)
-          and (parts is None or len(k.net.parts) <= parts)]
+          and (parts is None or len(k.net.parts) <= parts) and k.net.locks_are_direct()]
+    ok.sort(key=lambda k: k.net.weight - 5 * k.net.tolerance + .4 * k.lead * k.tests / (k.tests + 1)
+            + .6 * sum(lo == hi for *_, lo, hi in k.net.slack) + doubt.get(recipe(k.net), 0))
     good = [k for k in ok if k.tolerant]
-    return sorted(good if len(good) >= 10 else ok,
-                  key=lambda k: k.net.weight - 5 * k.net.tolerance + .4 * k.lead * k.tests / (k.tests + 1)
-                  + .6 * sum(lo == hi for *_, lo, hi in k.net.slack)
-                  + doubt.get(recipe(k.net), 0))
+    if len(good) < 10:
+        return ok
+    least = min(len(k.net.parts) for k in good)
+    small = [k for k in ok if len(k.net.parts) < least - 1]
+    return [k for pair in zip_longest(good, small) for k in pair if k is not None]
 
 
 @dataclass
@@ -312,17 +316,16 @@ class OfflineArchitect:
     def goals(self, v: View) -> list[tuple[int, int | None]]:
         """(latency limit, limit on the number of parts) worth working on. The first goal is any design at all.
         Of several latency limits with the same best design only the loosest is kept, because it may use every
-        network of the others. The last goal is the network with the fewest parts."""
+        network of the others. The last goals are designs with fewer parts than any so far."""
         caps = sorted({k.latency_gt for k in placeable(v.known)}, reverse=True)
         best = [v.archive.best("stack_volume", max_latency_gt=c) for c in caps]
         if best[0] is None:
             return [(caps[0], None)]
         out: list[tuple[int, int | None]] = [(c, None) for i, c in enumerate(caps)
                                              if i == 0 or best[i] is not best[i - 1]]
-        few = min(len(k.net.parts) for k in v.known if k.fails < 3)
-        if v.archive.best("stack_volume", component_count=few) is not best[0]:
-            out.append((max(k.latency_gt for k in v.known), few))
-        return out
+        have = min(d.metrics["component_count"] for d in v.archive)
+        sizes = {len(k.net.parts) for k in placeable(v.known)}
+        return out + [(max(k.latency_gt for k in v.known), n) for n in sorted(sizes) if n < have]
 
     def layout(self, v: View) -> Proposal | None:
         spec, tried, turns, spent = v.task.spec, Counter(), Counter(), Counter()

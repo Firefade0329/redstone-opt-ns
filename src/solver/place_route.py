@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import combinations, product
@@ -45,6 +46,12 @@ class Netlist:
     tolerance: float = 1.0
     #: [part, 2 (rear) or 4 (side), source, lowest, highest]: dust losses that may be mixed freely
     slack: list[list[int]] = field(default_factory=list)
+
+    def locks_are_direct(self) -> bool:
+        """A part that locks a repeater points straight at its side, so nothing else can read that part."""
+        reads = Counter(s for k, _, rear, _, side, _ in self.parts for s, _ in (*rear, *side))
+        reads.update(s for out in self.outs for s, _ in out)
+        return all(reads[s] == 1 for kind, _, _, _, side, _ in self.parts if kind == "REPEATER" for s, _ in side)
 
     def describe(self) -> str:
         n = len(self.parts)

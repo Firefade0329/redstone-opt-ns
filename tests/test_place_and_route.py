@@ -4,17 +4,22 @@ import random
 from dataclasses import replace
 from itertools import count, islice, permutations, product
 from math import prod
+from pathlib import Path
 
 import pytest
 from test_simulator_fuzz import random_circuit
 
-from src.core import BlockType, PortSpec
-from src.core.types import TIMED
+from src.core import BlockState, BlockType, PortSpec
+from src.core.spec import CircuitSpec
+from src.core.types import DIODES, TIMED, Direction, left_dir, offset_coord, right_dir
 from src.meta_agent.dsl import network_of
+from src.meta_agent.task import Task
+from src.physics.rules import PlacementError
 from src.solver.anneal import InPort, OutPort
 from src.solver.cpsat_layout import LayoutCompressor, embed
-from src.solver.place_route import Netlist, loss_ranges, repeater_variants
+from src.solver.place_route import Netlist, loss_ranges, repeater_variants, search_netlists
 
+ROOT = Path(__file__).parents[1]
 INVERTERS = Netlist([["TORCH", 1, [[2, 0]], 0, [], 0], ["TORCH", 1, [[0, 0]], 0, [], 0]], [[[1, 0]]],
                     inputs=("A",), outputs=("Y",))
 
@@ -118,6 +123,33 @@ def test_model_and_simulator_read_layouts_alike(start):
 # ------------------------------------------------------------------------------------------------
 # networks
 # ------------------------------------------------------------------------------------------------
+def test_what_locks_a_repeater_is_read_by_nothing_else():
+    """True for the parts of every layout, so the search may leave out all other networks, and does."""
+    locked = 0
+    for rng, c, ins, outs, _ in islice(cases(count(1)), 200):
+        diodes = [(v, b.direction) for v, b in c.blocks.items() if b.block_type in DIODES]
+        if diodes:                                         # turn what it points at into a repeater across its way
+            v, d = rng.choice(diodes)
+            front = offset_coord(v, d)
+            c.blocks[front] = BlockState(block_type=BlockType.REPEATER, direction=rng.choice([left_dir(d), right_dir(d)]))
+            c.blocks.setdefault(offset_coord(front, Direction.D), BlockState(block_type=BlockType.SOLID))
+            try:
+                n = replace(network_of(c, ins, outs), outs=[])
+            except (ValueError, PlacementError):
+                continue
+            locked += any(p[0] == "REPEATER" and p[4] for p in n.parts)
+            assert n.locks_are_direct(), n.describe()
+    assert locked >= 20
+    task = Task.of(CircuitSpec.from_yaml(ROOT / "configs/benchmarks/t_flip_flop.yaml"))
+    found = search_netlists(5, ["CLK"], task.modes, task.runs(), kinds=task.kinds, max_loss=task.max_loss, slack=3,
+                            seconds=15, threads=2, want=300, t_hi=6, t_lo=.5, sweep=200_000, w_yield=6)
+    assert any(p[0] == "REPEATER" and p[4] for n in found for p in n.parts)
+    assert all(n.locks_are_direct() for n in found)
+    shared = Netlist([["REPEATER", 1, [[2, 0]], 0, [[1, 0]], 0], ["REPEATER", 1, [[2, 0]], 0, [], 0]],
+                     [[[0, 0], [1, 0]]], inputs=("A",), outputs=("Y",))
+    assert not shared.locks_are_direct()
+
+
 def test_loss_ranges_keep_every_combination_working():
     """``Y`` is on while A, weakened on its way, still exceeds B: the losses must add up to less than 6."""
     net = Netlist([["COMP_SUB", 1, [[1, 1]], 0, [[2, 0]], 0]], [[[0, 0]]], inputs=("A", "B"), outputs=("Y",))

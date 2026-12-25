@@ -15,6 +15,7 @@ from src.solver.place_route import Netlist
 from src.verifier import explicit as ex
 from src.verifier import z3_closure as zc
 from src.verifier import z3_equiv as ze
+from src.verifier.__main__ import main as recheck_main
 from src.verifier.certificate import Certificate, recheck_certificate, write_certificate
 
 
@@ -382,6 +383,7 @@ def test_certificate_roundtrip(tmp_path):
     path = write_certificate(zc.prove_toggle(c, i, o, "CLK", "Q", (4, 20), 8), c, i, o, tmp_path)
     rep = recheck_certificate(path, c)
     assert rep.ok and rep.checked == 1, rep
+    assert recheck_main([str(path)]) == 0
     assert not recheck_certificate(path, hex_cell()[0]).ok
     # a tampered formula or claim is noticed
     dump = next(tmp_path.glob("*.smt2.gz"))
@@ -390,7 +392,7 @@ def test_certificate_roundtrip(tmp_path):
     assert "modified" in recheck_certificate(path).problems[0]
     c2, i2, o2 = comparator_xor("COMP_CMP")
     bad = write_certificate(ze.prove_combinational(c2, i2, o2, XOR, 6), c2, i2, o2, tmp_path, "bad")
-    assert not recheck_certificate(bad).ok
+    assert not recheck_certificate(bad).ok and recheck_main([str(bad)]) == 1
     b = ex.check(c, i, o, ex.toggle_env("CLK", TFF_OUT, (4, 20), 8, 8))
     bfs = Certificate.model_validate_json(write_certificate(b, c, i, o, tmp_path, "bfs", "toggles").read_text())
     assert bfs.result == "proved" and bfs.stats["states"] == b.states

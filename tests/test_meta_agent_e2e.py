@@ -22,6 +22,8 @@ from src.meta_agent import orchestrator as orc
 from src.meta_agent import prompts
 from src.meta_agent.pareto_archive import METRICS, Design, ParetoArchive
 from src.meta_agent.task import IntegratorTask, LatchTask, PulseTask, Task, TruthTask, part_count, stack_volume
+from src.physics.rules import PlacementError
+from src.physics.simulator import StaticRedstoneSimulator
 from src.solver import cutting_planes as cp
 from src.solver.anneal import Found, InPort, OutPort, Run, Segment
 from src.solver.cpsat_lattice import periodic
@@ -51,8 +53,9 @@ STACK3 = {"kind": "shift", "pitch": 3, "dy": 0, "dz": 0}
 # ------------------------------------------------------------------------------------------------
 # task files
 # ------------------------------------------------------------------------------------------------
-KINDS = {"half_adder": TruthTask, "half_adder_dual_rail": TruthTask, "xor": TruthTask, "full_adder_slice": TruthTask, "t_flip_flop": PulseTask,
-         "ab_t_flip_flop": PulseTask, "ripple_counter_slice": PulseTask, "mod4_counter": PulseTask,
+KINDS = {"half_adder": TruthTask, "half_adder_dual_rail": TruthTask, "xor": TruthTask, "full_adder_slice": TruthTask,
+         "t_flip_flop": PulseTask, "ab_t_flip_flop": PulseTask, "ripple_counter_slice": PulseTask,
+         "mod4_counter": PulseTask,
          "hex_memory": LatchTask, "analog_updown_integrator": IntegratorTask}
 
 
@@ -111,6 +114,41 @@ def test_narrow_stacks_have_no_room_for_locks():
     assert all(orc.width_allows(free, {**STACK3, "pitch": p}) for p in (1, 2, 3))
     side = dsl.parse("sketch s\nin A B\nout Q\nx = (A) - (B)\nQ = x").netlist()
     assert [orc.width_allows(side, {**STACK3, "pitch": p}) for p in (1, 2, 3)] == [False, True, True]
+
+
+def test_mirrored_copies_in_a_second_row():
+    """Flip-flops four blocks wide, every other one mirrored behind its neighbours: two blocks of the stack each."""
+    f = Found.load(ROOT / "results/phase3/ab_t_flip_flop/designs/ab_t_flip_flop_v36_t10_n5.json")
+    task, box, rows = Task.of(spec("ab_t_flip_flop")), (4, 3, 3), {"kind": "mirror_z", "pitch": 2, "dy": 0, "dz": 3}
+    assert (box, rows) in orc.geometries(task) and orc.volume(box, rows) == stack_volume(f, box, rows) == 36
+    v = task.verify(f, box, rows)
+    assert v.ok, v.reason
+    with pytest.raises(PlacementError):
+        task.verify(f, box, {**rows, "pitch": 1})
+    # the inner z face is hidden, the top is not
+    cells = task.port_cells(box, rows, True)
+    assert (0, 1, 0) in cells and (0, 2, 2) in cells and (0, 1, 2) not in cells
+    assert all(p.coord in cells for p in (*f.inputs, *f.outputs))
+    assert orc.resized(rows, box, (4, 3, 2)) == {**rows, "dz": 2}
+    assert orc.resized(rows, box, (2, 3, 3)) == {**rows, "pitch": 1}
+    assert orc.resized(STACK3, (3, 4, 6), (2, 4, 6)) == {**STACK3, "pitch": 2}
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / "results").glob("phase3/*t_flip_flop/designs/*_v*[0-9].json")),
+                         ids=lambda p: p.stem)
+def test_copies_in_a_row_keep_to_themselves(path):
+    f = Found.load(path)
+    m = f.circuit.metadata
+    world, ins, outs = Task.of(spec("t_flip_flop")).row(f, tuple(m["dims"]), m["tiling"], n=4)
+    assert [p.name for p in (*ins, *outs)] == [f"{q}{k}" for q in ("CLK", "Q") for k in range(4)]
+    sim, idle = StaticRedstoneSimulator(world, ins, outs), {f"CLK{k}": 0 for k in range(4)}
+    for _ in range(40):
+        shot = sim.step(idle)
+    for k in (2, 0, 3, 1, 2):
+        before = dict(shot.outputs)
+        for t in range(40):
+            shot = sim.step({**idle, f"CLK{k}": ON * (t < 6)})
+        assert [q for q in before if (before[q] > 0) != (shot.outputs[q] > 0)] == [f"Q{k}"]
 
 
 # ------------------------------------------------------------------------------------------------

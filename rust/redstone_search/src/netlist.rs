@@ -408,6 +408,11 @@ fn worker(job: &NetJob, modes: &[Mode], seed: u64, stop: &AtomicBool, evals: &At
                 }
             }
             legalise(&mut st, nc, np);
+            let lockers = lockers(&st, nc);
+            if (0..nc).any(|i| lockers[i] && readers(&st, i) > 1) {
+                st = old;
+                continue;
+            }
             let limit = if cur.is_finite() { cur - temp * rng.unit().max(1e-12).ln() } else { f64::INFINITY };
             let w = weight(&st, n);
             if w > limit {
@@ -415,10 +420,11 @@ fn worker(job: &NetJob, modes: &[Mode], seed: u64, stop: &AtomicBool, evals: &At
                 continue;
             }
             build(&st, np, &mut net);
+            let free: Vec<usize> = (0..nc).filter(|&i| !lockers[i]).collect();
             let cands: Vec<Vec<Cand>> = (0..k_out).map(|o| {
                 let mut v = vec![(reads(&st.outs[o], 0, n), 0)];
                 let given = job.mask_out.get(o).map_or(false, |m| !m.open || !m.must.is_empty());
-                for i in 0..if given { 0 } else { nc } {
+                for &i in if given { &[][..] } else { &free[..] } {
                     let mut r = Reads::EMPTY;
                     r.add(i as u8, 0);
                     v.push((r, 0));
@@ -435,7 +441,7 @@ fn worker(job: &NetJob, modes: &[Mode], seed: u64, stop: &AtomicBool, evals: &At
                 for o in 0..k_out {
                     if v.pick[o] > 0 {
                         st.outs[o] = [ABSENT; MAXN];
-                        st.outs[o][v.pick[o] - 1] = 0;
+                        st.outs[o][free[v.pick[o] - 1]] = 0;
                     }
                 }
                 let picked: Vec<Reads> = (0..k_out).map(|o| cands[o][v.pick[o]].0).collect();
@@ -493,6 +499,21 @@ fn loss_yield(st: &State, np: usize, job: &NetJob, modes: &[Mode], outs: &[Reads
         }
     }
     good as f64 / TRIES as f64
+}
+
+/// Parts that lock a repeater.
+fn lockers(st: &State, nc: usize) -> [bool; MAXN] {
+    let mut l = [false; MAXN];
+    for p in st.parts.iter().filter(|p| p.kind == Kind::Rep) {
+        (0..nc).filter(|&s| p.side[s] != ABSENT).for_each(|s| l[s] = true);
+    }
+    l
+}
+
+/// Number of places that read part ``i``. A part that locks a repeater points straight at it, so nothing else can.
+fn readers(st: &State, i: usize) -> usize {
+    st.parts.iter().map(|p| (p.rear[i] != ABSENT) as usize + (p.side[i] != ABSENT) as usize).sum::<usize>()
+        + st.outs.iter().filter(|o| o[i] != ABSENT).count()
 }
 
 /// Only what redstone can express: torches have no side input, repeaters are locked by diodes only.
