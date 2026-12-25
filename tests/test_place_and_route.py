@@ -20,7 +20,7 @@ from src.solver.anneal import Found, InPort, OutPort
 from src.solver.cpsat_layout import LayoutCompressor, embed
 from src.solver.cpsat_route import route
 from src.solver.grow import LayoutGrower
-from src.solver.place_route import Netlist, loss_ranges, repeater_variants, search_netlists
+from src.solver.place_route import Netlist, loss_ranges, repeater_variants, search_netlists, wiring_effort
 
 ROOT = Path(__file__).parents[1]
 INVERTERS = Netlist([["TORCH", 1, [[2, 0]], 0, [], 0], ["TORCH", 1, [[0, 0]], 0, [], 0]], [[[1, 0]]],
@@ -54,8 +54,10 @@ def test_two_inverters_are_placed_and_have_a_smallest_box():
     assert embed(INVERTERS, (1, 2, 3), [InPort("A")], [OutPort("Y")]).status == "INFEASIBLE"
 
 
-def test_compressor_takes_planes_out():
-    """Starting from a loose layout, every smaller one realises the same network, and the ports stay on their faces."""
+@pytest.mark.parametrize("how", [{"step_time": 5}, {"step_time": 0.1, "seams": (1,), "repair_time": 8}])
+def test_compressor_takes_planes_out(how):
+    """Starting from a loose layout, every smaller one realises the same network, and the ports stay on their faces.
+    The second time the exact step has no time to succeed, and broken connections are repaired instead."""
     faces = lambda box: ([InPort("A", [v for v in product(*map(range, box)) if v[2] == 0 and v[1]])],  # noqa: E731
                          [OutPort("Y", cells=[v for v in product(*map(range, box)) if v[2] == box[2] - 1])])
     start = (3, 3, 7)
@@ -64,11 +66,13 @@ def test_compressor_takes_planes_out():
 
     def accept(f, box):
         seen.append(box)
-        assert shape(network_of(f.circuit, f.inputs, f.outputs)) == shape(INVERTERS)
+        got = network_of(f.circuit, f.inputs, f.outputs)
+        # an on/off output may be read one dust further away
+        assert shape(replace(got, outs=[[[s, 0] for s, _ in o] for o in got.outs])) == shape(INVERTERS)
         assert f.inputs[0].coord[2] == 0 and f.outputs[0].coord[2] == box[2] - 1
         return prod(box) >= 12                            # refuse the last step or two: the search has to go on
-    tool = LayoutCompressor(INVERTERS, lambda box: {"kind": "none"}, faces, accept, step_time=5, processes=2)
-    f, box = tool.run(r.found, start, 40)
+    tool = LayoutCompressor(INVERTERS, lambda box: {"kind": "none"}, faces, accept, processes=2, **how)
+    f, box = tool.run(r.found, start, 25)
     assert 12 <= prod(box) <= 24
     assert all(prod(b) < prod(a) for a, b in zip([start, *[b for b in seen if prod(b) >= 12]], seen))
     assert all(0 <= x < n for v in f.circuit.blocks for x, n in zip(v, box))
@@ -151,6 +155,13 @@ def test_what_locks_a_repeater_is_read_by_nothing_else():
     shared = Netlist([["REPEATER", 1, [[2, 0]], 0, [[1, 0]], 0], ["REPEATER", 1, [[2, 0]], 0, [], 0]],
                      [[[0, 0], [1, 0]]], inputs=("A",), outputs=("Y",))
     assert not shared.locks_are_direct()
+
+
+def test_joined_signals_make_a_network_harder_to_lay_out():
+    part = lambda *reads: ["TORCH", 1, [[s, 0] for s in reads], 0, [], 0]  # noqa: E731
+    nets = [Netlist([part(2), part(3)], outs, inputs=("A", "B"), outputs=("Y", "Z"))
+            for outs in ([[[0, 0]], [[1, 0]]], [[[0, 0], [1, 0]], [[0, 0], [1, 0]]], [[[0, 0], [1, 0]], [[1, 0]]])]
+    assert [wiring_effort(n) for n in nets] == [4, 6, 9]
 
 
 def test_loss_ranges_keep_every_combination_working():

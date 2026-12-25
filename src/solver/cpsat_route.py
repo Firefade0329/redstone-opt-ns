@@ -51,12 +51,12 @@ def supported(net: Netlist, dims: Coord, tiling: Mapping[str, Any] | None,
     """Interlocking copies, dotted dust and constant levels at torches and repeaters are left to ``cpsat_layout``."""
     if any(s.dust_dot for states in (domains or {}).values() for s in states):
         return False
-    boxes = [t for _, t, _ in _Stack(dims, tiling or {}).copies]
+    boxes = [t for _, t, _ in Stack(dims, tiling or {}).copies]
     return not any((p[3] or p[5]) and not p[0].startswith("COMP") for p in net.parts) and all(
         any(abs(x) >= m for x, m in zip(t, dims)) for t in boxes[1:])
 
 
-class _Stack:
+class Stack:
     """Where a cell next to the module lies: (cell of the module, copy, mirrored axis)."""
 
     def __init__(self, dims: Coord, tiling: Mapping[str, Any]) -> None:
@@ -142,21 +142,23 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
           domains: Mapping[Coord, Iterable[BlockState]] | None = None,
           near: Sequence[Coord | None] | None = None, radius: int = 1, hint: Found | None = None,
           hint_cells: Mapping[int, Coord] | None = None, partial: bool = False, patience: float | None = None,
+          worth: Mapping[tuple[Any, ...], float] | None = None,
           time_limit: float = 60.0, workers: int = 1, seed: int = 0, params: Mapping[str, Any] | None = None,
           name: str = "routed") -> tuple[str, Found | None, dict[str, Any]]:
     """(status, layout, statistics). ``near`` keeps a part within ``radius`` steps per axis of its cell
     there (``None``: anywhere). The search starts from ``hint``, with the parts in ``hint_cells``.
 
     With ``partial=True`` wanted connections may be missing (nothing unwanted may appear): the solver then looks
-    for as many as possible with as few blocks as possible, and ``missing`` in the statistics lists the rest;
-    it stops ``patience`` seconds after the last improvement."""
+    for as many as possible with as few blocks as possible, and ``missing`` in the statistics lists the rest,
+    ``nets`` the dust that carries each source; it stops ``patience`` seconds after the last improvement. ``worth`` says how many blocks a connection may cost,
+    in the notation of ``missing`` (20 for the others)."""
     t0 = time.monotonic()
     tiling = tiling or {"kind": "none"}
     if not supported(net, dims, tiling, domains):
         raise ValueError("this stack or network needs cpsat_layout")
     if link and tiling.get("kind") != "shift":
         raise ValueError("carry links need a stack by plain translation")
-    stack, b = _Stack(dims, tiling), _Model()
+    stack, b = Stack(dims, tiling), _Model()
     n, cells = len(net.parts), list(product(*map(range, dims)))
     # sources: the parts, the ports and, where the network has constant levels, redstone blocks
     block_level = n + len(net.inputs)
@@ -546,7 +548,7 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
             for s in lock:
                 b.add(no(a), *found[s], lacking(i, 4, s))
                 if (i, 4, s) in loss:
-                    b.add(no(a), *nearest[s])
+                    b.add(no(a), *nearest[s], lacking(i, 4, s))
         for c, lits in reads.items():
             r = b.some(f"reads{i}{c}", lits)
             for w in dirty[c]:
@@ -599,7 +601,8 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
         rng = random.Random(seed)
         prices = [(a, rng.randint(95, 105)) for table in wire.values() for a in table.values()]
         prices += [(a, rng.randint(0, 40)) for spots in put for a in spots.values()]
-        b.m.minimize(2000 * sum(lacks.values()) + sum(x * a for a, x in prices if not isinstance(a, bool)))
+        prices += [(a, round(100 * (worth or {}).get(k, 20))) for k, a in lacks.items()]
+        b.m.minimize(sum(x * a for a, x in prices if not isinstance(a, bool)))
 
     # -- solve ----------------------------------------------------------------------------------------------
     solver = cp_model.CpSolver()
@@ -633,7 +636,8 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     stats["cells"] = {}
     if partial:
         stats["missing"] = [k for k, a in lacks.items() if on(a)]
-        stats["cost"] = 20 * len(stats["missing"]) + sum(b.block_type in wire for b in blocks.values())
+        stats["nets"] = {s: [v for v in cells if on(dust[v]) and on(has[v, s])] for s in sources}
+        stats["wiring"] = sum(b.block_type in wire for b in blocks.values())
     for i, spots in enumerate(put):
         for (v, d), a in spots.items():
             if on(a):
@@ -649,7 +653,8 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
         if p.name in exits:
             outs.append(spec(p, next(v for v, a in exits[p.name].items() if on(a))))
         else:
-            outs.append(spec(p, _tap(linked_out, put, carries, on)))
+            outs.append(spec(p, _tap(stack, next(q.coord for q in ins if q.name == link[1]), linked_out,
+                                       put, carries, on)))
     return "FEASIBLE", Found(Circuit(name=name, blocks=blocks), ins, outs), stats
 
 
@@ -668,10 +673,16 @@ class _Patience(cp_model.CpSolverSolutionCallback):
         self.timer.start()
 
 
-def _tap(sources: set[int], put: Sequence[Mapping[tuple[Coord, D], Any]], carries: Mapping[Coord, Any],
-         on: Any) -> Coord:
-    """A cell where the linked output can be measured: its dust, or the one part that drives the next copy."""
+def _tap(stack: Stack, inlet: Coord, sources: set[int], put: Sequence[Mapping[tuple[Coord, D], Any]],
+         carries: Mapping[Coord, Any], on: Any) -> Coord:
+    """Where to read a linked output: the dust that touches the next copy, any dust that carries nothing else, or
+    the part itself."""
+    reach = {}
     for v, a in carries.items():
         if on(a):
-            return v
+            sides = [offset_coord(v, d) for d in HORIZONTAL_DIRS]
+            around = [stack.locate((x, y + dy, z)) for x, y, z in sides for dy in (0, 1, -1)]
+            reach[v] = any(q and q[1] and q[0] == inlet for q in around)
+    if reach:
+        return max(reach, key=lambda v: reach[v])
     return next(v for (v, _), a in put[min(sources)].items() if on(a))

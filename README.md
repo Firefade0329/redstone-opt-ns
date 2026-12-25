@@ -5,7 +5,23 @@
 适用范围：Minecraft **Java 版 1.20–1.21**，只用静态红石元件（红石粉、火把、中继器、比较器、标靶、红石块、
 实体块、玻璃）。不含活塞、侦测器、容器和实体。基岩版的规则不同，这里的电路没有在基岩版上验证过。
 
-<!-- RESULTS -->
+![八个成品的立体图](docs/img/designs.png)
+
+## 成品
+
+体积是堆叠时每片摊到的格子数；1 gt = 0.05 秒。每一个都过了两道独立检查（穷举和 Z3 证明），证书放在成品旁边。
+
+| 做什么 | 每片格数 | 最慢延迟 | 元件数 | 堆叠 | 位置 |
+|---|---|---|---|---|---|
+| 半加器 | 48 / 50 / 56 | 6 gt | 9 / 7 / 5 | 每隔 2 格 | [half_adder](results/phase2/half_adder/designs) |
+| 双轨半加器（同时给出正反信号） | 36 | 2 gt | 5 | 单个 | [half_adder_dual_rail](results/phase2/half_adder_dual_rail/designs) |
+| 异或门 | 32 | 4 gt | 6 | 每隔 2 格 | [xor](results/phase2/xor/designs) |
+| T 触发器（按一下翻转一次，4–20 gt 的脉冲都行） | 36 / 45 | 8 gt | 5 | 每隔 4 格 / 3 格 | [t_flip_flop](results/phase3/t_flip_flop/designs) |
+| T 触发器，A/B 镜像堆叠 | 36 / 48 | 10 / 8 gt | 5 | 每隔 2 格 / 3 格镜像 | [ab_t_flip_flop](results/phase3/ab_t_flip_flop/designs) |
+| 16 档存储（记住 0–15 的信号强度） | 48 | 10 gt | 4 | 单个 | [hex_memory](results/phase3/hex_memory/designs) |
+| 加减积分器（按住就每 4 gt 加一或减一，0 到 15） | 60 / 45 | 4 / 6 gt | 4 / 5 | 单个 | [analog_updown_integrator](results/phase4/analog_updown_integrator/designs) |
+| 计数器的一位（可串成 n 位） | 48 / 36 | 4 / 8 gt | 5 | 每隔 4 格 | [ripple_counter_slice](results/phase4/ripple_counter_slice/designs) |
+<!-- ADDER -->
 
 ## 拿来就用
 

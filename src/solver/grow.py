@@ -3,31 +3,35 @@
 The parts start scattered in the box without any wiring. Each step frees a few dozen cells, usually around both
 ends of a connection that is still missing or along a path between them, and lets ``cpsat_route`` find the best
 content for them while everything else stays. "Best" is as many connections as possible, then as few blocks as
-possible, so finished wiring keeps shrinking and makes room. Nothing unwanted ever appears on the way: a layout
+possible, so finished wiring keeps shrinking and makes room. A connection that stays missing gets more and more
+valuable, until others are given up for it and have to find another way. Nothing unwanted ever appears on the way: a layout
 without missing connections realises the network exactly.
 """
 from __future__ import annotations
 
 import random
 import time
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import product
 from typing import Any
 
-from ..core.types import AIR, BlockState, BlockType, Coord, block
+from ..core.types import AIR, HORIZONTAL_DIRS, BlockState, BlockType, Coord, block, offset_coord
 from .anneal import Found, InPort, OutPort
 from .cpsat_physics import palette_states
-from .cpsat_route import KIND, WIRES, route
+from .cpsat_route import KIND, WIRES, Stack, route
 from .place_route import Netlist
 
 
 @dataclass
 class _State:
     layout: Found
-    cost: float
+    wiring: int
     missing: list[tuple[Any, ...]]
     cells: dict[int, Coord]
+    #: the dust that carries each source
+    nets: dict[int, list[Coord]]
 
 
 @dataclass
@@ -44,11 +48,12 @@ class LayoutGrower:
     #: seconds for one window, and how long to wait for a better one after a success
     step_time: float = 5.0
     patience: float = 2.0
-    #: windows without progress until steps back are allowed, until the best layout so far is taken up again, and
-    #: until everything starts anew
-    stuck: int = 12
-    restart: int = 40
-    give_up: int = 130
+    #: blocks that a connection may cost, and how much more with every window in which it stays missing
+    worth: float = 20
+    raises: float = 1
+    #: windows without a new best layout until the windows get more time, and until everything starts anew
+    stuck: int = 25
+    give_up: int = 150
     log: Callable[[str], None] | None = None
     steps: int = field(default=0, init=False)
     #: connections that the best layout so far lacks; -1 before there is any
@@ -63,25 +68,41 @@ class LayoutGrower:
                 return found
         return None
 
-    def _attempt(self, rng: random.Random, cells: Sequence[Coord], t0: float, end: float) -> Found | None:
-        best = cur = self._start(rng, cells, end)
-        if cur is None or best is None:
+    def refit(self, guess: Found, free: set[Coord], seconds: float) -> Found | None:
+        """The same from a layout that was pushed into this box: only the cells in ``free`` are filled anew at
+        first, and whatever breaks there is repaired window by window."""
+        t0, rng = time.monotonic(), random.Random(self.seed)
+        cells = list(product(*map(range, self.dims)))
+        ports = {p.name: p.coord for p in (*guess.inputs, *guess.outputs)}
+        dom = {v: self._states() if v in free else [guess.circuit.get(v)] for v in cells}
+        near = [replace(p, cells=[v for v in (cells if p.cells is None else p.cells) if v in free or v == ports[p.name]])
+                for p in (*self.inputs, *self.outputs)]
+        if any(not p.cells for p in near):
             return None
+        k = len(self.inputs)
+        cur = self._solve(near[:k], near[k:], dom, [None] * len(self.net.parts), rng, 2 * self.step_time)
+        return cur and self._improve(cur, rng, cells, t0, t0 + seconds)
+
+    def _attempt(self, rng: random.Random, cells: Sequence[Coord], t0: float, end: float) -> Found | None:
+        cur = self._start(rng, cells, end)
+        return cur and self._improve(cur, rng, cells, t0, end)
+
+    def _improve(self, cur: _State, rng: random.Random, cells: Sequence[Coord], t0: float, end: float) -> Found | None:
+        best, gain = (len(cur.missing), cur.wiring), self.steps
+        worth: dict[tuple[Any, ...], float] = defaultdict(lambda: self.worth)
+        cost = lambda s: s.wiring + sum(worth[c] for c in s.missing)  # noqa: E731
         self._tell(t0, cur)
-        gain = retry = self.steps  # the last new best layout, and the last return to it
         while cur.missing and time.monotonic() < end and self.steps - gain < self.give_up:
             self.steps += 1
-            idle = self.steps - max(gain, retry)
-            back = idle > self.stuck and rng.random() < .5
-            new = self._window(cur, rng, cells, back, 2 if idle > 2 * self.stuck else 1)
-            if new and (new.cost <= cur.cost or back and new.cost <= best.cost + 28):
+            new = self._window(cur, rng, cells, worth, 2 if self.steps - gain > self.stuck else 1)
+            if new and cost(new) <= cost(cur):
                 cur = new
-                if cur.cost < best.cost:
-                    if len(cur.missing) < len(best.missing):
+                if (now := (len(cur.missing), cur.wiring)) < best:
+                    if now[0] < best[0]:
                         self._tell(t0, cur)
-                    best, gain = cur, self.steps
-            elif idle > self.restart:
-                cur, retry = best, self.steps
+                    best, gain = now, self.steps
+            for c in cur.missing:
+                worth[c] += self.raises
         return None if cur.missing else cur.layout
 
     def _tell(self, t0: float, s: _State) -> None:
@@ -99,7 +120,9 @@ class LayoutGrower:
                 taken.append(rng.choice(far) if far else (-9, -9, -9))
                 return taken[-1] if far else None
 
-            ports = {p.name: pick(p.cells if p.cells is not None else cells) for p in self.inputs}
+            edge = [v for v in cells if self._beyond(v)] if self.link else []
+            ports = {p.name: pick(edge if self.link and p.name == self.link[1] else cells if p.cells is None else
+                                  p.cells) for p in self.inputs}
             parts = [pick(cells) for _ in self.net.parts]
             if None in ports.values() or None in parts:
                 continue
@@ -114,35 +137,17 @@ class LayoutGrower:
                 return s
         return None
 
-    def _window(self, cur: _State, rng: random.Random, cells: Sequence[Coord], back: bool, more: float
-                ) -> _State | None:
-        """Fill some cells anew. With ``back`` one part inside has to leave its cell, whatever that costs."""
+    def _window(self, cur: _State, rng: random.Random, cells: Sequence[Coord],
+                worth: Mapping[tuple[Any, ...], float], more: float) -> _State | None:
+        """Fill some cells anew."""
         n, layout = len(self.net.parts), cur.layout
         ports = {p.name: p.coord for p in (*layout.inputs, *layout.outputs)}
-
-        def where(x: int | str) -> Coord:
-            """The cell of a part or port in the notation of ``missing``."""
-            if x == "link":
-                x = self.net.outs[list(self.net.outputs).index(self.link[0])][0][0]  # type: ignore[index]
-            if isinstance(x, str):
-                return ports[x]
-            return cur.cells[x] if x < n else ports[self.net.inputs[x - n]]
-
-        gap = rng.choice(cur.missing)
-        ends = [where(gap[0]), where(gap[-1])] if rng.random() < .65 else [rng.choice(cells)]
+        ends = self._gap(cur, ports, rng) if rng.random() < .65 else [rng.choice(cells)]
         rng.shuffle(ends)
         free = self._corridor(*ends, rng, cells) if len(ends) == 2 and rng.random() < .55 else \
             self._boxes(ends, rng, cells)
-        same = lambda v: [layout.circuit.get(v)]  # noqa: E731
-        states = [AIR, *palette_states([*WIRES, *sorted({f"REPEATER:{p[1]}" if p[0] == "REPEATER" else p[0]
-                                                         for p in self.net.parts})])]
-        dom = {v: states if v in free else same(v) for v in cells}
-        if back:
-            inside = [v for v in cur.cells.values() if v in free]
-            if not inside:
-                return None
-            v = rng.choice(inside)
-            dom[v] = [s for s in states if s.block_type is not layout.circuit.get(v).block_type]
+        states = self._states()
+        dom = {v: states if v in free else [layout.circuit.get(v)] for v in cells}
 
         def movable(p: InPort | OutPort) -> InPort | OutPort:
             if self.link and p.name == self.link[0]:
@@ -152,7 +157,32 @@ class LayoutGrower:
 
         keep = [None if cur.cells[i] in free else cur.cells[i] for i in range(n)]
         return self._solve([movable(p) for p in self.inputs], [movable(p) for p in self.outputs], dom, keep, rng,
-                           more * self.step_time, None if back else cur)
+                           more * self.step_time, cur, worth)
+
+    def _gap(self, cur: _State, ports: Mapping[str, Coord], rng: random.Random) -> list[Coord]:
+        """Both ends of a missing connection: where it has to go, and the closest place that has the signal."""
+        n = len(self.net.parts)
+        reader, *_, signal = rng.choice(cur.missing)
+        signals = [signal]
+        if reader == "link":
+            # it leaves this copy next to the inlet of the following one
+            signals = [s for s, _ in self.net.outs[list(self.net.outputs).index(self.link[0])]]  # type: ignore[index]
+            inlet = ports[self.link[1]]                                                         # type: ignore[index]
+            goal = rng.choice(self._beyond(inlet) or [inlet])
+        else:
+            goal = ports[reader] if isinstance(reader, str) else cur.cells[reader]
+        have = [v for s in signals for v in (cur.cells[s] if s < n else ports[self.net.inputs[s - n]], *cur.nets[s])]
+        gap = lambda v: sum(abs(x - y) for x, y in zip(v, goal))  # noqa: E731
+        return [min(have, key=gap) if rng.random() < .7 else rng.choice(have), goal]
+
+    def _beyond(self, v: Coord) -> list[Coord]:
+        """The cells of this copy that lie next to ``v`` of a neighbouring one."""
+        stack = Stack(self.dims, self.tiling)
+        return [q[0] for d in HORIZONTAL_DIRS if (q := stack.locate(offset_coord(v, d))) and q[1]]
+
+    def _states(self) -> list[BlockState]:
+        kinds = sorted({f"REPEATER:{p[1]}" if p[0] == "REPEATER" else p[0] for p in self.net.parts})
+        return [AIR, *palette_states([*WIRES, *kinds])]
 
     def _corridor(self, a: Coord, b: Coord, rng: random.Random, cells: Sequence[Coord]) -> set[Coord]:
         """Everything next to a random staircase from one cell to the other."""
@@ -176,10 +206,10 @@ class LayoutGrower:
         return free
 
     def _solve(self, ins: Sequence[InPort], outs: Sequence[OutPort], dom: Mapping[Coord, list[BlockState]],
-               near: Sequence[Coord | None], rng: random.Random, seconds: float, start: _State | None = None
-               ) -> _State | None:
+               near: Sequence[Coord | None], rng: random.Random, seconds: float, start: _State | None = None,
+               worth: Mapping[tuple[Any, ...], float] | None = None) -> _State | None:
         _, found, stats = route(self.net, self.dims, ins, outs, self.tiling, link=self.link, exact=self.exact,
                                 partial=True, domains=dom, near=near, radius=0, time_limit=seconds,
                                 hint=start and start.layout, hint_cells=start and start.cells,
-                                patience=self.patience, seed=rng.randrange(10 ** 6), name=self.name)
-        return _State(found, stats["cost"], stats["missing"], stats["cells"]) if found else None
+                                patience=self.patience, worth=worth, seed=rng.randrange(10 ** 6), name=self.name)
+        return _State(found, stats["wiring"], stats["missing"], stats["cells"], stats["nets"]) if found else None

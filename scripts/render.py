@@ -9,11 +9,12 @@ behind them stays visible.
 """
 from __future__ import annotations
 
+import argparse
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -99,16 +100,31 @@ class Tile:
 
 
 def main() -> None:
-    out, *files = sys.argv[1:]
-    tiles = [Tile(import_litematic(f, foreign="drop")).picture() for f in files]
-    gap = 24
-    sheet = Image.new("RGB", (sum(t.width for t in tiles) + gap * (len(tiles) + 1), max(t.height for t in tiles) + 2 * gap),
+    cli = argparse.ArgumentParser(description="Draw layouts as isometric pictures.")
+    cli.add_argument("out")
+    cli.add_argument("files", nargs="+")
+    cli.add_argument("--columns", type=int, default=4)
+    a = cli.parse_args()
+    tiles = []
+    for f in a.files:
+        t = Tile(import_litematic(f, foreign="drop")).picture()
+        tiles.append((Path(f).stem, t.crop(t.getbbox())))
+    rows = [tiles[i:i + a.columns] for i in range(0, len(tiles), a.columns)]
+    gap, line, font = 30, 34, ImageFont.load_default(20)
+    widths = [max(max(r[k][1].width, int(font.getlength(r[k][0]))) for r in rows if k < len(r))
+              for k in range(len(rows[0]))]
+    heights = [max(t.height for _, t in r) for r in rows]
+    sheet = Image.new("RGB", (sum(widths) + gap * (len(widths) + 1), sum(heights) + (gap + line) * len(rows) + gap),
                       (250, 250, 252))
-    x = gap
-    for t in tiles:
-        sheet.paste(t, (x, sheet.height - gap - t.height), t)
-        x += t.width + gap
-    sheet.save(out)
+    pen, y = ImageDraw.Draw(sheet), gap
+    for r, h in zip(rows, heights):
+        x = gap
+        for (name, t), w in zip(r, widths):
+            sheet.paste(t, (x + (w - t.width) // 2, y + h - t.height), t)
+            pen.text((x + w // 2, y + h + 6), name, fill=(60, 64, 72), font=font, anchor="ma")
+            x += w + gap
+        y += h + line + gap
+    sheet.save(a.out)
 
 
 if __name__ == "__main__":

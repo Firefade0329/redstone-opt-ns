@@ -47,7 +47,7 @@ from ..solver.cutting_planes import solve_with_cuts
 from ..solver.grow import LayoutGrower
 from ..solver.lns import compress, solution_from_circuit
 from ..solver.place_route import (PALETTE_WIRES, Netlist, PlaceJob, loss_ranges, place, repeater_variants,
-                                  search_netlists)
+                                  search_netlists, wiring_effort)
 from ..verifier.unsat_diagnoser import ConstraintGroup, diagnose
 from . import dsl, prompts
 from .pareto_archive import METRICS, Design, ParetoArchive, stack_text
@@ -860,7 +860,9 @@ class Orchestrator:
         ins, outs = task.in_ports(box, tiling), task.out_ports(box, tiling)
         gaps = []
         with multiprocessing.get_context("fork").Pool(self.threads) as pool:
-            nets = self._sound(pool, listed, 2 * self.threads, end - p.seconds / 2, rec)
+            easy = lambda k: wiring_effort(k.net) + sum(lo == hi for *_, lo, hi in k.net.slack)  # noqa: E731
+            nets = sorted(self._sound(pool, lambda: sorted(listed(), key=easy), 2 * self.threads,
+                                      end - p.seconds / 2, rec), key=easy)
             if not nets:
                 return f"{where}: no known network is left for this request"
             jobs = [(nets[i % len(nets)], LayoutGrower(

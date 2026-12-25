@@ -30,6 +30,7 @@ from .anneal import Found, InPort, OutPort
 from .cpsat_lattice import Placement, Tiling, periodic, single
 from .cpsat_physics import Builder, Encoder, Level, Structure, World, neg, palette_states
 from .cpsat_route import route, supported
+from .grow import LayoutGrower
 from .place_route import Netlist
 
 T = BlockType
@@ -236,6 +237,9 @@ class LayoutCompressor:
     #: planes on either side of the cut that are placed anew; larger ones are tried when the smaller ones fail
     seams: Sequence[int] = (1, 2)
     step_time: float = 15.0
+    #: when no plane comes out that way: seconds per plane for pushing the halves together anyway and repairing the
+    #: broken connections with ``LayoutGrower``
+    repair_time: float = 0.0
     processes: int = 1
     seed: int = 0
 
@@ -254,7 +258,19 @@ class LayoutCompressor:
             for found, small in pool.imap_unordered(_place_job, jobs):
                 if found is not None and self.accept(found, small):
                     return found, small
+            if self.repair_time:
+                repairs = [(self._grower(j, rng), j["hint"], {v for v, x in j["domains"].items() if len(x) > 1},
+                            self.repair_time, end) for axis, k in cuts
+                           if (j := self._job(cur, dims, axis, k, self.seams[0], end))]
+                for found, small in pool.imap_unordered(_repair_job, repairs):
+                    if found is not None and self.accept(found, small):
+                        return found, small
         return None
+
+    def _grower(self, job: Mapping[str, Any], rng: random.Random) -> LayoutGrower:
+        small = job["dims"]
+        return LayoutGrower(self.net, small, *self.ports_for(small), self.tiling_for(small), self.link, self.exact,
+                            rng.randrange(10 ** 6), job["name"])
 
     def _job(self, cur: Found, dims: Coord, axis: int, k: int, seam: int, end: float) -> dict[str, Any] | None:
         small: Coord = tuple(m - (i == axis) for i, m in enumerate(dims))  # type: ignore[assignment]
@@ -280,6 +296,12 @@ class LayoutCompressor:
         return dict(net=self.net, dims=small, inputs=ins, outputs=outs, tiling=self.tiling_for(small), link=self.link,
                     exact=self.exact, domains=dom, hint=guess, time_limit=self.step_time, end=end, seed=self.seed,
                     name=cur.circuit.name)
+
+
+def _repair_job(job: tuple[LayoutGrower, Found, set[Coord], float, float]) -> tuple[Found | None, Coord]:
+    grower, guess, free, seconds, end = job
+    left = end - time.monotonic()
+    return grower.refit(guess, free, min(left, seconds)) if left > 2 else None, grower.dims
 
 
 def _place_job(job: dict[str, Any]) -> tuple[Found | None, Coord]:

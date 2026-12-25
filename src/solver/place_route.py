@@ -136,6 +136,16 @@ def repeater_variants(net: Netlist, limit: int = 60) -> list[Netlist]:
     return [replace(net, parts=p, outs=o, weight=net.weight + len(p) - n, slack=[]) for p, o in out[1:limit + 1]]
 
 
+def wiring_effort(net: Netlist) -> int:
+    """How hard a network is to lay out: its connections, plus a surcharge wherever a signal that is joined with
+    others is needed on its own as well. The joint then has to be kept apart from the other readers. At the rear of
+    a part a block does that for free, at outputs and sides only dust does the joining."""
+    reads = [(0, {s for s, _ in p[2]}) for p in net.parts] + [(2, {s for s, _ in p[4]}) for p in net.parts] + \
+        [(4, {s for s, _ in o}) for o in net.outs]
+    joined = sum(price for price, a in reads if len(a) > 1 for s in a if any(s in b and a != b for _, b in reads))
+    return sum(len(a) for _, a in reads) + joined
+
+
 def loss_ranges(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, limit: int = 300) -> Netlist:
     """Fill in ``slack``: which dust losses every comparator pin tolerates. Every combination of losses inside the
     ranges has been tried with ``works``, except that at most ``limit`` combinations are tried per new value."""
