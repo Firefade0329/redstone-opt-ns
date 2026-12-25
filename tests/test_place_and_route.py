@@ -20,7 +20,7 @@ from src.solver.anneal import Found, InPort, OutPort
 from src.solver.cpsat_layout import LayoutCompressor, embed
 from src.solver.cpsat_route import route
 from src.solver.grow import LayoutGrower
-from src.solver.place_route import Netlist, loss_orders, loss_ranges, repeater_variants, search_netlists, wiring_effort
+from src.solver.place_route import Netlist, loss_orders, loss_ranges, loss_rules, repeater_variants, search_netlists, wiring_effort
 
 ROOT = Path(__file__).parents[1]
 INVERTERS = Netlist([["TORCH", 1, [[2, 0]], 0, [], 0], ["TORCH", 1, [[0, 0]], 0, [], 0]], [[[1, 0]]],
@@ -179,7 +179,7 @@ def test_loss_orders_need_a_network_that_only_switches():
     level = lambda m, a, b: max(max(a - m.parts[0][2][0][1], 0) - max(b - m.parts[0][4][0][1], 0), 0)  # noqa: E731
     switch = lambda m: all((level(m, a, b) > 0) == (a > b) for a in (0, 15) for b in (0, 15))  # noqa: E731
     m = loss_orders(net, switch)
-    assert m.orders == [[0, 1, 2]] and m.slack == [[0, 2, 1, 0, 5], [0, 4, 2, 0, 5]]
+    assert m.orders == [[[[0, 2, 1]], [[0, 4, 2]], 0]] and m.slack == [[0, 2, 1, 0, 5], [0, 4, 2, 0, 5]]
     assert loss_orders(net, lambda m: level(m, 9, 4) == 5) is None
     # the placer keeps to the rule even if the wire to the side has to be the longer one
     box = (3, 3, 4)
@@ -187,6 +187,33 @@ def test_loss_orders_need_a_network_that_only_switches():
         f = embed(m, box, [InPort("A"), InPort("B")], [OutPort("Y")], exact=True, seed=seed).found
         got = network_of(f.circuit, f.inputs, f.outputs).parts[0]
         assert got[2][0][1] >= got[4][0][1]
+
+
+def test_loss_rules_find_what_ties_two_paths_together():
+    """A - (A - B): what has to match is the loss on the direct way against the sum of both losses on the other way.
+    No fixed range for each pin and no pair of pins at one comparator can say that."""
+    net = Netlist([["COMP_SUB", 1, [[2, 0]], 0, [[3, 0]], 0], ["COMP_SUB", 1, [[2, 0]], 0, [[0, 0]], 0]], [[[1, 0]]],
+                  inputs=("A", "B"), outputs=("Y",))
+    loss = lambda m: (m.parts[1][2][0][1], m.parts[1][4][0][1] + m.parts[0][2][0][1])  # noqa: E731
+    works = lambda m: loss(m)[0] >= loss(m)[1]  # noqa: E731
+    r = loss_rules(net, works)
+    assert [[[1, 2, 2]], [[0, 2, 2], [1, 4, 0]], 0] in r.orders
+    size = lambda m: prod(hi - lo + 1 for *_, lo, hi in m.slack)  # noqa: E731
+    assert size(r) > size(loss_ranges(net, works))
+    # every choice of losses that the rules allow works
+    pins, seen = [tuple(q[:3]) for q in r.slack], 0
+    for values in product(*(range(lo, hi + 1) for *_, lo, hi in r.slack)):
+        x, m = dict(zip(pins, values)), replace(net, parts=copy.deepcopy(net.parts))
+        if all(sum(x[tuple(q)] for q in a) >= sum(x[tuple(q)] for q in b) + k for a, b, k in r.orders):
+            for (i, f, s), v in x.items():
+                next(e for e in m.parts[i][f] if e[0] == s)[1] = v
+            assert works(m)
+            seen += 1
+    assert seen > 100
+    assert loss_rules(net, lambda m: False) is None
+    # and the placer keeps to them
+    f = embed(r, (3, 3, 5), [InPort("A"), InPort("B")], [OutPort("Y")], exact=True, time_limit=60).found
+    assert works(network_of(f.circuit, f.inputs, f.outputs))
 
 
 def test_repeater_variants_stay_well_formed():

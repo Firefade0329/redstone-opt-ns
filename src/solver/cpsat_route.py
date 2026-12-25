@@ -11,7 +11,7 @@ can be read from it, and the neighbouring copies are the same variables seen fro
 
 Dust runs are at most ``max_run`` steps; levels are not modelled otherwise, so this is meant for netlists that
 work with any wire length, or as a proposal that is simulated afterwards. With ``exact=True`` the losses at
-comparator pins are fixed to the netlist's values or its ``slack`` ranges, and ``orders`` can relate them.
+comparator pins are fixed to the netlist's values or its ``slack`` ranges, and its ``orders`` relate them.
 
 ``INFEASIBLE`` is a proof for the netlist, box and blocks, under these conditions: every part stands on (and
 hangs at) blocks of its own copy, and reads blocks of its own copy only; inputs arrive on dust; outputs are taken
@@ -42,10 +42,6 @@ KIND = {"TORCH": T.TORCH, "REPEATER": T.REPEATER, "COMP_CMP": T.COMP_CMP, "COMP_
 WIRES = ("SOLID", "GLASS", "DUST")
 ALL_DIRS = (*HORIZONTAL_DIRS, D.U, D.D)
 FLIP = {"x": {D.E: D.W, D.W: D.E}, "z": {D.N: D.S, D.S: D.N}, "": {}}
-
-#: (pin, pin, k): the loss at the first pin is at least the loss at the second plus k. Pins are
-#: ``(part, 2 or 4 for rear or side, source)`` as in ``Netlist.slack``; a sum of pins is a tuple of them.
-Order = tuple[Sequence[tuple[int, int, int]], Sequence[tuple[int, int, int]], int]
 
 
 def supported(net: Netlist, dims: Coord, tiling: Mapping[str, Any] | None,
@@ -140,7 +136,7 @@ def no(x: Any) -> Any:
 
 def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence[OutPort],
           tiling: Mapping[str, Any] | None = None, *, link: tuple[str, str] | None = None, exact: bool = False,
-          orders: Sequence[Order] = (), max_run: int = 9,
+          max_run: int = 9,
           domains: Mapping[Coord, Iterable[BlockState]] | None = None,
           near: Sequence[Coord | None] | None = None, radius: int = 1, hint: Found | None = None,
           hint_cells: Mapping[int, Coord] | None = None, partial: bool = False, patience: float | None = None,
@@ -489,13 +485,11 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     loss = {q: b.m.new_int_var(0, 14, f"loss{q}") for q in pins} if exact else {}
     named = {(i, f, s): pins_of[i][f // 2 - 1][s] for i, f, s in pins}
     for q, x in loss.items():
-        if not orders or q in span:
-            lo, hi = span.get(q, (named[q], named[q]))
-            b.m.add(x >= lo)
-            b.m.add(x <= min(hi, 14))
-    orders = [*orders, *(([(i, 2, r)], [(i, 4, s)], 0) for i, r, s in net.orders)]
-    for more, less, k in orders if exact else ():
-        b.m.add(sum(loss[q] for q in more) >= sum(loss[q] for q in less) + k)
+        lo, hi = span.get(q, (named[q], named[q]))
+        b.m.add(x >= lo)
+        b.m.add(x <= min(hi, 14))
+    for more, less, k in net.orders if exact else ():
+        b.m.add(sum(loss[tuple(q)] for q in more) >= sum(loss[tuple(q)] for q in less) + k)
 
     for i, (want, lock) in enumerate(pins_of):
         reads: dict[Coord, list[Any]] = defaultdict(list)

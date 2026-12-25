@@ -21,7 +21,7 @@ from typing import Any
 from ..core.types import AIR, HORIZONTAL_DIRS, BlockState, BlockType, Coord, block, offset_coord
 from .anneal import Found, InPort, OutPort
 from .cpsat_physics import palette_states
-from .cpsat_route import KIND, WIRES, Order, Stack, route
+from .cpsat_route import KIND, WIRES, Stack, route
 from .place_route import Netlist
 
 
@@ -64,8 +64,6 @@ class LayoutGrower:
     stuck: int = 25
     give_up: int = 200
     log: Callable[[str], None] | None = None
-    #: further rules for the losses at comparator pins, see ``cpsat_route``
-    orders: Sequence[Order] = ()
     steps: int = field(default=0, init=False)
     #: connections that the best layout so far lacks; -1 before there is any
     missing: int = field(default=-1, init=False)
@@ -235,7 +233,7 @@ class LayoutGrower:
                patience: float | None = None) -> _State | None:
         late = start is not None and len(start.missing) <= self.seek
         _, found, stats = route(self.net, self.dims, ins, outs, self.tiling, link=self.link, exact=self.exact,
-                                orders=self.orders, partial=True, domains=dom, near=near, radius=0, hint=start and start.layout,
+                                partial=True, domains=dom, near=near, radius=0, hint=start and start.layout,
                                 hint_cells=start and start.cells, worth=worth, seek=.6 * seconds if late else 0,
                                 room=room, time_limit=seconds, patience=(patience or self.patience) / (1 + 2 * late),
                                 seed=rng.randrange(10 ** 6), name=self.name)

@@ -17,7 +17,7 @@ import os
 import subprocess
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import combinations, product
 from math import prod
@@ -28,6 +28,8 @@ from .anneal import Found, InPort, OutPort, Run, _cells, _parse, binary
 
 PALETTE_WIRES: dict[str, float] = {"AIR": 6, "SOLID": 5, "GLASS": 1.5, "DUST": 5, "TARGET": 0.3}
 KINDS = ("TORCH", "REPEATER", "COMP_CMP", "COMP_SUB")
+#: (part, 2 for its rear or 4 for its side, source)
+Pin = tuple[int, int, int]
 
 
 @dataclass
@@ -47,8 +49,9 @@ class Netlist:
     tolerance: float = 1.0
     #: [part, 2 (rear) or 4 (side), source, lowest, highest]: dust losses that may be mixed freely
     slack: list[list[int]] = field(default_factory=list)
-    #: [comparator, rear source, side source]: the loss at the rear has to be at least the one at the side
-    orders: list[list[int]] = field(default_factory=list)
+    #: [pins, other pins, k]: the losses at the pins have to add up to at least those at the other pins plus k,
+    #: where a pin is [part, 2 or 4, source]
+    orders: list[list[Any]] = field(default_factory=list)
 
     def locks_are_direct(self) -> bool:
         """A part that locks a repeater points straight at its side, so nothing else can read that part."""
@@ -136,7 +139,7 @@ def repeater_variants(net: Netlist, limit: int = 60) -> list[Netlist]:
                            for i, (kind, delay, rear, rc, side, sc) in enumerate(parts)]
                     out.append(([*new, ["REPEATER", 1, [[n + port + 1, 0]], 0, [], 0]],
                                 [reads(e, False) for e in net.outs]))
-    return [replace(net, parts=p, outs=o, weight=net.weight + len(p) - n, slack=[]) for p, o in out[1:limit + 1]]
+    return [replace(net, parts=p, outs=o, weight=net.weight + len(p) - n, slack=[], orders=[]) for p, o in out[1:limit + 1]]
 
 
 def wiring_effort(net: Netlist) -> int:
@@ -199,7 +202,98 @@ def loss_orders(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, tr
         if not works(m):
             return None
     return replace(net, slack=[[i, f, s, 0, top] for i in comps for f in (2, 4) for s, _ in net.parts[i][f]],
-                   orders=[[i, r, s] for i in comps for r, _ in net.parts[i][2] for s, _ in net.parts[i][4]])
+                   orders=[[[[i, 2, r]], [[i, 4, s]], 0] for i in comps for r, _ in net.parts[i][2]
+                           for s, _ in net.parts[i][4]])
+
+
+def loss_rules(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, tries: int = 150, walk: int = 1500,
+               seed: int = 0) -> Netlist | None:
+    """The loosest alternative: fill in ``slack`` and ``orders`` with what a random walk through working losses has in
+    common. Each comparator can tie the losses on any way into its rear to those on any way into its side. Rules
+    are added until ``tries`` random choices in a row work, so they are learned, not proven: a layout still needs its
+    full check. ``None`` when the losses of ``net`` itself do not work or no set of rules is good enough."""
+    rng, comp = random.Random(seed), [p[0].startswith("COMP") for p in net.parts]
+    base = {(i, f, s): loss for i, p in enumerate(net.parts) if comp[i] for f in (2, 4) for s, loss in p[f]}
+    pins, memo = list(base), {}
+
+    def ok(losses: Mapping[Pin, int]) -> bool:
+        key = tuple(losses[q] for q in pins)
+        if key not in memo:
+            m = replace(net, parts=copy.deepcopy(net.parts), slack=[], orders=[])
+            for i, f, s in pins:
+                next(e for e in m.parts[i][f] if e[0] == s)[1] = losses[i, f, s]
+            memo[key] = bool(works(m))
+        return memo[key]
+
+    if not pins or not ok(base):
+        return None
+    few = lambda: rng.sample(pins, min(len(pins), rng.choice((1, 1, 2, 3))))  # noqa: E731
+    good, cur = [base], base
+    for _ in range(walk):
+        new = dict(cur)
+        if rng.random() < .5:
+            d = rng.choice((1, 1, 1, -1, 2))
+            new.update({q: min(top, max(0, cur[q] + d)) for q in pins if rng.random() < .5})
+        else:
+            new.update({q: rng.randint(0, top) for q in few()})
+        if ok(new):
+            good.append(cur := new)
+        elif rng.random() < .02:
+            cur = rng.choice(good)
+
+    holds = lambda x, r: sum(x[q] for q in r[0]) >= sum(x[q] for q in r[1]) + r[2]  # noqa: E731
+    known = _possible_rules(net, comp)
+    need = [r for r in known if all(holds(x, r) for x in good)]
+    more = [r for r in known if holds(base, r) and r not in need]
+    span = {q: (min(x[q] for x in good), max(x[q] for x in good)) for q in pins}
+    inside = lambda x: (all(span[q][0] <= x[q] <= span[q][1] for q in pins)  # noqa: E731
+                        and all(holds(x, r) for r in need))
+    passed = 0
+    while passed < tries:
+        # a random point of what the rules allow: walk there from a point that works
+        x = rng.choice([base, *filter(inside, rng.sample(good, min(8, len(good))))])
+        for _ in range(30):
+            y = {**x, **{q: rng.randint(*span[q]) for q in few()}}
+            x = y if inside(y) else x
+        if ok(x):
+            passed += 1
+            continue
+        # it fails: rule it out in the way that costs the fewest points that work
+        cuts = [(q, lo, hi) for q in pins for lo, hi in ((span[q][0], x[q] - 1), (x[q] + 1, span[q][1]))
+                if lo <= base[q] <= hi]
+        fixes = [(sum(not holds(g, r) for g in good), 0, r) for r in more if not holds(x, r)] + \
+                [(sum(not lo <= g[q] <= hi for g in good) + .5, 1, (q, lo, hi)) for q, lo, hi in cuts]
+        if not fixes:
+            return None
+        _, kind, fix = min(fixes, key=lambda c: c[:2])
+        if kind:
+            span[fix[0]] = fix[1:]
+        else:
+            need.append(fix)
+            more.remove(fix)
+        passed = 0
+    # without the rules that follow from the ranges alone
+    need = [r for r in need if sum(span[q][0] for q in r[0]) < sum(span[q][1] for q in r[1]) + r[2]]
+    return replace(net, slack=[[*q, *span[q]] for q in pins],
+                   orders=[[[list(q) for q in a], [list(q) for q in b], k] for a, b, k in need])
+
+
+def _possible_rules(net: Netlist, comp: Sequence[bool], depth: int = 2) -> list[tuple[Any, Any, int]]:
+    """At every comparator, any way that a signal comes in at the rear against any at the side, through at most
+    ``depth`` more comparators: one loses at least as much, or the other loses more."""
+    def ways(i: int, f: int, d: int) -> Iterator[tuple[Pin, ...]]:
+        for s, _ in net.parts[i][f]:
+            yield ((i, f, s),)
+            if d and s < len(comp) and comp[s]:
+                yield from (((i, f, s), *w) for w in ways(s, 2, d - 1))
+
+    found: dict[tuple[Any, Any, int], None] = {}
+    for i in filter(comp.__getitem__, range(len(comp))):
+        for a, b in product(ways(i, 2, depth), ways(i, 4, depth)):
+            if len(set(a)) == len(a) and len(set(b)) == len(b):
+                x, y = (tuple(sorted(set(p) - set(q))) for p, q in ((a, b), (b, a)))
+                found |= {(x, y, 0): None, (y, x, 1): None}
+    return list(found)
 
 
 @dataclass

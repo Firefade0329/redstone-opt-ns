@@ -1,5 +1,31 @@
 [
  {
+  "name": "full_adder_slice_v80_t8_n5",
+  "stack_volume": 80,
+  "max_latency_gt": 8,
+  "component_count": 5,
+  "stacking": "every 8 blocks",
+  "provenance": "CP-SAT from an empty 8x5x2 box (34 s, 1 worker) for a 5-part network of the random search, wiring rules learned automatically; network and box chosen by the developer (Claude)",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "stack_does": "up to 7 slices cannot burn out a torch, whatever the inputs and the update order (proved); signal strength where an output is on: S at least 2, CO at least 14",
+  "z3": "proved",
+  "search": "proved"
+ },
+ {
+  "name": "full_adder_slice_v105_t8_n5",
+  "stack_volume": 105,
+  "max_latency_gt": 8,
+  "component_count": 5,
+  "stacking": "every 7 blocks",
+  "provenance": "CP-SAT in a 7x5x3 box near an earlier layout of the same network (19 s, 1 worker), with a stronger S asked for; that layout was grown from scratch and squeezed; choices by the developer (Claude)",
+  "testbench": true,
+  "stack_file": "with levers and lamps, none between the copies",
+  "stack_does": "up to 7 slices cannot burn out a torch, whatever the inputs and the update order (proved); signal strength where an output is on: S at least 5, CO at least 11",
+  "z3": "proved",
+  "search": "proved"
+ },
+ {
   "name": "full_adder_slice_v180_t8_n6",
   "stack_volume": 180,
   "max_latency_gt": 8,
@@ -8,9 +34,9 @@
   "provenance": "from scratch: random network search, then grown into a 7x5x7 box and squeezed; box sizes and seeds chosen by the developer (Claude)",
   "testbench": true,
   "stack_file": "with levers and lamps, none between the copies",
+  "stack_does": "up to 7 slices cannot burn out a torch, whatever the inputs and the update order (proved); signal strength where an output is on: S at least 11, CO at least 15",
   "z3": "proved",
-  "search": "proved",
-  "stack_does": "up to 7 slices cannot burn out a torch, whatever the inputs and the update order (proved)"
+  "search": "proved"
  },
  {
   "name": "full_adder_slice_v150_t10_n6",
@@ -21,8 +47,8 @@
   "provenance": "from scratch: random network search, then grown into a 7x5x7 box and squeezed; box sizes and seeds chosen by the developer (Claude)",
   "testbench": true,
   "stack_file": "with levers and lamps",
+  "stack_does": "up to 4 slices cannot burn out a torch, whatever the inputs and the update order (proved); signal strength where an output is on: S at least 12, CO at least 11",
   "z3": "proved",
-  "search": "proved",
-  "stack_does": "up to 4 slices cannot burn out a torch, whatever the inputs and the update order (proved)"
+  "search": "proved"
  }
 ]

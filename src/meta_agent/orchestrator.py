@@ -46,7 +46,7 @@ from ..solver.cpsat_physics import PALETTE_BASIC, Builder, Encoder, Problem, Str
 from ..solver.cutting_planes import solve_with_cuts
 from ..solver.grow import LayoutGrower
 from ..solver.lns import compress, solution_from_circuit
-from ..solver.place_route import (PALETTE_WIRES, Netlist, PlaceJob, loss_orders, loss_ranges, place, repeater_variants,
+from ..solver.place_route import (PALETTE_WIRES, Netlist, PlaceJob, loss_orders, loss_ranges, loss_rules, place, repeater_variants,
                                   search_netlists, wiring_effort)
 from ..verifier.unsat_diagnoser import ConstraintGroup, diagnose
 from . import dsl, prompts
@@ -1091,7 +1091,7 @@ class Orchestrator:
 
 # -- work done in other processes ------------------------------------------------------------------------------
 def _check_net(job: tuple[Task, Netlist, bool, list[Run]]) -> tuple[bool, Run | None, list[Netlist]]:
-    """(sound, counterexample, variants with loss ranges, the network itself first). The ranges rest on the stimuli
+    """(sound, counterexample, variants with their loss rules, the network itself first). The rules rest on the stimuli
     only, which is enough: every layout is checked in full."""
     task, net, tolerant, runs = job
     ok, run = task.sound(net)
@@ -1099,7 +1099,8 @@ def _check_net(job: tuple[Task, Netlist, bool, list[Run]]) -> tuple[bool, Run | 
         return ok, run, []
     quick = lambda n: dsl.behaves(n, runs, task.modes, seeds=1)  # noqa: E731
     more = (n for n in repeater_variants(net) if quick(n) and task.sound(n)[0])
-    return True, None, [loss_orders(n, quick) or loss_ranges(n, quick, limit=60) for n in [net, *islice(more, 4)]]
+    return True, None, [loss_orders(n, quick) or loss_rules(n, quick, walk=400) or loss_ranges(n, quick, limit=60)
+                        for n in [net, *islice(more, 4)]]
 
 
 def _fit_one(job: tuple) -> tuple[int, EmbedResult | None]:

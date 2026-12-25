@@ -469,7 +469,23 @@ class TruthTask(Task):
 
     def stack_does(self, f: Found, step: Coord) -> str:
         r = RippleChain(f.circuit, f.inputs, f.outputs, self.link, step, self.settle).limit()
-        return f"up to {r.safe} slices cannot burn out a torch, whatever the inputs and the update order (proved)"
+        levels = ", ".join(f"{k} at least {v}" for k, v in self._weakest(f, step).items())
+        return f"up to {r.safe} slices cannot burn out a torch, whatever the inputs and the update order (proved); " \
+               f"signal strength where an output is on: {levels}"
+
+    def _weakest(self, f: Found, step: Coord, slices: int = 3) -> dict[str, int]:
+        """The lowest strength of every output that is on, over all inputs of a few slices."""
+        world, ins, outs = self.stack(f, step, slices)
+        sim = StaticRedstoneSimulator(world, ins, [p.model_copy(update={"domain": "analog_15"}) for p in outs])
+        low = dict.fromkeys(self.outs, 15)
+        for x in product((0, 15), repeat=len(ins)):
+            vec = dict(zip([p.name for p in ins], x))
+            sim.reset(vec)
+            sim.settle(vec)
+            for k, v in sim.outputs().items():
+                name = k.rstrip("0123456789")
+                low[name] = min(low[name], v or 15)
+        return low
 
     def _carry_fades(self, two: Circuit, ins: Sequence[PortSpec], outs: Sequence[PortSpec], step: Coord,
                      ripple: Callable[[Mapping[str, int], int], dict[str, int]]) -> str:
