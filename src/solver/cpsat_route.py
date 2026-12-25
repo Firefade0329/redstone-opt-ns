@@ -11,7 +11,8 @@ can be read from it, and the neighbouring copies are the same variables seen fro
 
 Dust runs are at most ``max_run`` steps; levels are not modelled otherwise, so this is meant for netlists that
 work with any wire length, or as a proposal that is simulated afterwards. With ``exact=True`` the losses at
-comparator pins are fixed to the netlist's values or its ``slack`` ranges, and its ``orders`` relate them.
+comparator pins are fixed to the netlist's values or its ``slack`` ranges, and its ``orders`` relate them. The
+netlist's ``faces`` say which parts have to point straight at a repeater or comparator.
 
 ``INFEASIBLE`` is a proof for the netlist, box and blocks, under these conditions: every part stands on (and
 hangs at) blocks of its own copy, and reads blocks of its own copy only; inputs arrive on dust; outputs are taken
@@ -490,6 +491,13 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
         b.m.add(x <= min(hi, 14))
     for more, less, k in net.orders if exact else ():
         b.m.add(sum(loss[tuple(q)] for q in more) >= sum(loss[tuple(q)] for q in less) + k)
+
+    for s, faces in enumerate(net.faces):
+        for (v, d), a in put[s].items() if faces is not None else ():
+            front = [put[i].get((offset_coord(v, d), e), False) for i in range(n) if i != s and kinds[i] is not T.TORCH
+                     for e in HORIZONTAL_DIRS if e is not opposite_dir(d)]
+            for x in [front] if faces else [[no(x)] for x in front]:
+                b.add(no(a), *x)
 
     for i, (want, lock) in enumerate(pins_of):
         reads: dict[Coord, list[Any]] = defaultdict(list)

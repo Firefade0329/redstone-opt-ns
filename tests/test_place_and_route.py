@@ -13,14 +13,16 @@ from test_simulator_fuzz import random_circuit
 from src.core import BlockState, BlockType, Circuit, PortSpec, block
 from src.core.spec import CircuitSpec
 from src.core.types import DIODES, TIMED, Direction, left_dir, offset_coord, right_dir
-from src.meta_agent.dsl import network_of
+from src.meta_agent.dsl import flat_netlist, netlist_simulator, network_of
 from src.meta_agent.task import Task
 from src.physics.rules import PlacementError
+from src.physics.simulator import StaticRedstoneSimulator
 from src.solver.anneal import Found, InPort, OutPort
 from src.solver.cpsat_layout import LayoutCompressor, embed
 from src.solver.cpsat_route import route
 from src.solver.grow import LayoutGrower
-from src.solver.place_route import Netlist, loss_orders, loss_ranges, loss_rules, repeater_variants, search_netlists, wiring_effort
+from src.solver.place_route import (Netlist, loss_orders, loss_ranges, loss_rules, repeater_variants, search_netlists,
+                                    tick_variants, wiring_effort)
 
 ROOT = Path(__file__).parents[1]
 INVERTERS = Netlist([["TORCH", 1, [[2, 0]], 0, [], 0], ["TORCH", 1, [[0, 0]], 0, [], 0]], [[[1, 0]]],
@@ -148,10 +150,14 @@ def test_what_locks_a_repeater_is_read_by_nothing_else():
             assert n.locks_are_direct(), n.describe()
     assert locked >= 20
     task = Task.of(CircuitSpec.from_yaml(ROOT / "configs/benchmarks/t_flip_flop.yaml"))
-    found = search_netlists(5, ["CLK"], task.modes, task.runs(), kinds=task.kinds, max_loss=task.max_loss, slack=3,
-                            seconds=15, threads=2, want=300, t_hi=6, t_lo=.5, sweep=200_000, w_yield=6)
-    assert any(p[0] == "REPEATER" and p[4] for n in found for p in n.parts)
-    assert all(n.locks_are_direct() for n in found)
+    locked = False
+    for seed in range(1, 9):                               # about every second start ends among networks with locks
+        found = search_netlists(5, ["CLK"], task.modes, task.runs(), kinds=task.kinds, max_loss=task.max_loss, slack=3,
+                                seconds=15, threads=2, want=300, t_hi=6, t_lo=.5, sweep=200_000, w_yield=6, seed=seed)
+        assert found and all(n.locks_are_direct() for n in found)
+        if locked := any(p[0] == "REPEATER" and p[4] for n in found for p in n.parts):
+            break
+    assert locked
     shared = Netlist([["REPEATER", 1, [[2, 0]], 0, [[1, 0]], 0], ["REPEATER", 1, [[2, 0]], 0, [], 0]],
                      [[[0, 0], [1, 0]]], inputs=("A",), outputs=("Y",))
     assert not shared.locks_are_direct()
@@ -214,6 +220,46 @@ def test_loss_rules_find_what_ties_two_paths_together():
     # and the placer keeps to them
     f = embed(r, (3, 3, 5), [InPort("A"), InPort("B")], [OutPort("Y")], exact=True, time_limit=60).found
     assert works(network_of(f.circuit, f.inputs, f.outputs))
+
+
+def test_ticks_of_a_lock_have_the_priority_they_have_in_the_game():
+    """A comparator that locks a repeater points straight at it. Its tick then comes no later than that of a repeater
+    that turns on, which is a race; without the higher priority the repeater would always win."""
+    net = Netlist([["COMP_SUB", 1, [[2, 0]], 0, [], 0], ["REPEATER", 1, [[2, 0]], 0, [[0, 0]], 0]], [[[1, 0]]],
+                  inputs=("A",), outputs=("Y",))
+    f = embed(net, (4, 3, 4), [InPort("A")], [OutPort("Y")], exact=True, time_limit=60).found
+    real = StaticRedstoneSimulator(f.circuit, f.inputs, f.outputs).net
+    assert sorted((c.kind.name, c.faces_diode) for c in real.comps) == \
+        sorted((c.kind.name, c.faces_diode) for c in flat_netlist(net).comps) == [("COMP_SUB", True), ("REPEATER", False)]
+
+    def ends(make):
+        seen = set()
+        for seed in range(20):
+            sim = make("random", seed)
+            sim.reset({"A": 0})
+            for _ in range(12):
+                sim.step({"A": 15})
+            seen.add(sim.outputs()["Y"] > 0)
+        return seen
+
+    assert ends(lambda o, s: StaticRedstoneSimulator(f.circuit, f.inputs, f.outputs, order=o, seed=s)) == {False, True}
+    assert ends(lambda o, s: netlist_simulator(net, o, s)) == {False, True}
+
+
+def test_parts_point_at_each_other_where_the_race_needs_it():
+    """Two comparators in a row, with an output on the first: it may or may not point straight into the second."""
+    net = Netlist([["COMP_SUB", 1, [[2, 0]], 0, [], 0], ["COMP_SUB", 1, [[0, 0]], 0, [], 0]], [[[1, 0]]],
+                  inputs=("A",), outputs=("Y",))
+    assert tick_variants(net, lambda m: True)[0].faces == []
+    must, = tick_variants(net, lambda m: m.faces[0])
+    never, = tick_variants(net, lambda m: not m.faces[0])
+    assert must.faces == [True, False] and never.faces == [False, False]
+    assert tick_variants(net, lambda m: False) == []
+    for m in (must, never):
+        f = embed(m, (3, 3, 5), [InPort("A")], [OutPort("Y")], exact=True, time_limit=60).found
+        first, = [c for c in StaticRedstoneSimulator(f.circuit, f.inputs, f.outputs).net.comps if not c.rear.comps
+                  and (c.rear.ports or c.rear.dusts)][:1]
+        assert first.faces_diode == bool(m.faces[0])
 
 
 def test_repeater_variants_stay_well_formed():

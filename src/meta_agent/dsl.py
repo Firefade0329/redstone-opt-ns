@@ -353,8 +353,11 @@ def flat_netlist(n: Netlist) -> FlatNetlist:
             ds.append(len(dusts) - 1)
         return Reads(const, tuple(comps), tuple(ds), tuple(ports))
 
+    # a part that points straight at a repeater or comparator has a higher tick priority; one that locks always does
+    front = {s for kind, _, _, _, side, _ in n.parts if kind == "REPEATER" for s, _ in side}
+    front |= {i for i, x in enumerate(n.faces) if x}
     comps = tuple(Component(i, (i, 0, 0), BlockType[kind], Direction.E, 2 * delay if kind == "REPEATER" else 2,
-                            reads(rear, rc), reads(side, sc, kind == "REPEATER"))
+                            reads(rear, rc), reads(side, sc, kind == "REPEATER"), i in front)
                   for i, (kind, delay, rear, rc, side, sc) in enumerate(n.parts))
     outs = {q: reads(e) for q, e in zip(n.outputs, n.outs)}
     return FlatNetlist(comps, tuple(dusts), tuple(n.inputs), outs, load_physics())

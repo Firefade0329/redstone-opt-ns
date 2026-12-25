@@ -169,6 +169,10 @@ fn build(st: &State, np: usize, net: &mut Net) {
         net.rear.push(reads(&p.rear, p.rc, n));
         net.side.push(reads(&p.side, p.sc, n));
     }
+    // a part that locks a repeater points straight at it, which gives its ticks a higher priority
+    for (i, lock) in lockers(st, nc).into_iter().enumerate().take(nc) {
+        net.faces[i] = lock;
+    }
 }
 
 fn weight(st: &State, n: usize) -> f64 {
@@ -492,7 +496,7 @@ fn loss_yield(st: &State, np: usize, job: &NetJob, modes: &[Mode], outs: &[Reads
         legalise(&mut s, st.parts.len(), np);
         build(&s, np, net);
         for i in 0..s.parts.len() {
-            net.faces[i] = rng.unit() < 0.3;
+            net.faces[i] |= rng.unit() < 0.3;
         }
         if judge.robust(net, outs, modes, &job.runs, 1, rng) == 0 {
             good += 1;

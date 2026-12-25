@@ -46,8 +46,8 @@ from ..solver.cpsat_physics import PALETTE_BASIC, Builder, Encoder, Problem, Str
 from ..solver.cutting_planes import solve_with_cuts
 from ..solver.grow import LayoutGrower
 from ..solver.lns import compress, solution_from_circuit
-from ..solver.place_route import (PALETTE_WIRES, Netlist, PlaceJob, loss_orders, loss_ranges, loss_rules, place, repeater_variants,
-                                  search_netlists, wiring_effort)
+from ..solver.place_route import (PALETTE_WIRES, Netlist, PlaceJob, loss_orders, loss_ranges, loss_rules, place,
+                                  repeater_variants, search_netlists, tick_variants, wiring_effort)
 from ..verifier.unsat_diagnoser import ConstraintGroup, diagnose
 from . import dsl, prompts
 from .pareto_archive import METRICS, Design, ParetoArchive, stack_text
@@ -1091,16 +1091,21 @@ class Orchestrator:
 
 # -- work done in other processes ------------------------------------------------------------------------------
 def _check_net(job: tuple[Task, Netlist, bool, list[Run]]) -> tuple[bool, Run | None, list[Netlist]]:
-    """(sound, counterexample, variants with their loss rules, the network itself first). The rules rest on the stimuli
-    only, which is enough: every layout is checked in full."""
+    """(sound, counterexample, variants with their tick priorities and loss rules, the network itself first). The rules
+    rest on the stimuli only, which is enough: every layout is checked in full."""
     task, net, tolerant, runs = job
     ok, run = task.sound(net)
-    if not ok or tolerant or not any(p[0].startswith("COMP") for p in net.parts):
+    if tolerant or all(p[0] == "TORCH" for p in net.parts):
         return ok, run, []
     quick = lambda n: dsl.behaves(n, runs, task.modes, seeds=1)  # noqa: E731
-    more = (n for n in repeater_variants(net) if quick(n) and task.sound(n)[0])
-    return True, None, [loss_orders(n, quick) or loss_rules(n, quick, walk=400) or loss_ranges(n, quick, limit=60)
-                        for n in [net, *islice(more, 4)]]
+    ways = tick_variants(net, lambda n: quick(n) and task.sound(n)[0])[:3]
+    if not ways:
+        return False, run, []
+    if any(p[0].startswith("COMP") for p in net.parts):
+        more = (n for n in repeater_variants(net) if quick(n) and task.sound(n)[0])
+        ways = [loss_orders(n, quick) or loss_rules(n, quick, walk=400) or loss_ranges(n, quick, limit=60)
+                for n in [*ways, *islice(more, 4)]]
+    return True, None, ways
 
 
 def _fit_one(job: tuple) -> tuple[int, EmbedResult | None]:
@@ -1119,7 +1124,7 @@ def _netlist(d: Mapping[str, Any]) -> Netlist:
 
 
 def _id(n: Netlist) -> str:
-    return json.dumps([n.parts, n.outs])
+    return json.dumps([n.parts, n.outs, n.faces])
 
 
 def main(argv: Sequence[str] | None = None) -> int:

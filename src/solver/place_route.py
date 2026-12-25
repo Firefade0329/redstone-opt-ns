@@ -52,6 +52,9 @@ class Netlist:
     #: [pins, other pins, k]: the losses at the pins have to add up to at least those at the other pins plus k,
     #: where a pin is [part, 2 or 4, source]
     orders: list[list[Any]] = field(default_factory=list)
+    #: per part: must it point straight at a repeater or comparator (``True``), must it not (``False``) or does it
+    #: not matter (``None``)? Its ticks then have a higher priority, which decides races. Empty: nothing matters.
+    faces: list[bool | None] = field(default_factory=list)
 
     def locks_are_direct(self) -> bool:
         """A part that locks a repeater points straight at its side, so nothing else can read that part."""
@@ -139,7 +142,7 @@ def repeater_variants(net: Netlist, limit: int = 60) -> list[Netlist]:
                            for i, (kind, delay, rear, rc, side, sc) in enumerate(parts)]
                     out.append(([*new, ["REPEATER", 1, [[n + port + 1, 0]], 0, [], 0]],
                                 [reads(e, False) for e in net.outs]))
-    return [replace(net, parts=p, outs=o, weight=net.weight + len(p) - n, slack=[], orders=[]) for p, o in out[1:limit + 1]]
+    return [replace(net, parts=p, outs=o, weight=net.weight + len(p) - n, slack=[], orders=[], faces=[]) for p, o in out[1:limit + 1]]
 
 
 def wiring_effort(net: Netlist) -> int:
@@ -276,6 +279,27 @@ def loss_rules(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, tri
     need = [r for r in need if sum(span[q][0] for q in r[0]) < sum(span[q][1] for q in r[1]) + r[2]]
     return replace(net, slack=[[*q, *span[q]] for q in pins],
                    orders=[[[list(q) for q in a], [list(q) for q in b], k] for a, b, k in need])
+
+
+def tick_variants(net: Netlist, works: Callable[[Netlist], bool]) -> list[Netlist]:
+    """The ways to fill in ``faces`` so that the network works, those that leave most open first. A part gets a higher
+    tick priority by pointing straight at a repeater or comparator that it feeds. Locks always do that."""
+    diode = [p[0] != "TORCH" for p in net.parts]
+    fed = {s for p, d in zip(net.parts, diode) if d for f in (2, 4) for s, _ in p[f]}
+    locks = {s for p in net.parts if p[0] == "REPEATER" for s, _ in p[4]}
+    free = [i for i, d in enumerate(diode) if d and i in fed and i not in locks]
+    fill = lambda some: replace(net, faces=[dict(zip(free, some)).get(i, i in locks if d else None)  # noqa: E731
+                                            for i, d in enumerate(diode)])
+    good = {some for some in product((False, True), repeat=len(free)) if works(fill(some))}
+    if len(good) == 2 ** len(free):
+        return [replace(net, faces=[])]
+    picked: list[tuple[bool | None, ...]] = []
+    for some in sorted(product((None, False, True), repeat=len(free)), key=lambda x: -x.count(None)):
+        every = product(*((False, True) if x is None else (x,) for x in some))
+        inside = any(all(a is None or a == x for a, x in zip(old, some)) for old in picked)
+        if not inside and all(x in good for x in every):
+            picked.append(some)
+    return [fill(some) for some in picked]
 
 
 def _possible_rules(net: Netlist, comp: Sequence[bool], depth: int = 2) -> list[tuple[Any, Any, int]]:
