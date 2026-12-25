@@ -1,28 +1,10 @@
 {
   "format": 1,
   "circuit_name": "half_adder_dual_rail",
-  "circuit_sha256": "1f1ed9a0c129baf24d84f2fa41dff12c3f278b038fda777da33fba8d4c3abe18",
+  "circuit_sha256": "2210f58ab4e2c1706ad38ed1af13deda73e75745c06675da6c3df56721c8b375",
   "circuit": {
     "name": "half_adder_dual_rail",
     "blocks": [
-      [
-        0,
-        0,
-        1,
-        "TORCH",
-        "N",
-        1,
-        0
-      ],
-      [
-        0,
-        0,
-        2,
-        "SOLID",
-        "U",
-        1,
-        0
-      ],
       [
         0,
         1,
@@ -98,24 +80,6 @@
       [
         1,
         0,
-        1,
-        "TORCH",
-        "N",
-        1,
-        0
-      ],
-      [
-        1,
-        0,
-        2,
-        "SOLID",
-        "U",
-        1,
-        0
-      ],
-      [
-        1,
-        0,
         3,
         "GLASS",
         "U",
@@ -265,18 +229,19 @@
         "U",
         1,
         0
-      ],
-      [
-        2,
-        2,
-        3,
-        "SOLID",
-        "U",
-        1,
-        0
       ]
     ],
     "metadata": {
+      "dims": [
+        3,
+        3,
+        4
+      ],
+      "tiling": {
+        "kind": "none"
+      },
+      "next_slice": null,
+      "found_by": "",
       "inputs": [
         {
           "name": "A",
@@ -364,67 +329,7 @@
             4
           ]
         }
-      ],
-      "box": [
-        3,
-        3,
-        4
-      ],
-      "translations": [],
-      "cost": 170,
-      "volume": 36,
-      "max_rt": 1,
-      "rows": [
-        [
-          {
-            "A": 0,
-            "B": 0,
-            "NA": 15,
-            "NB": 15
-          },
-          {
-            "S": 0,
-            "C": 0
-          }
-        ],
-        [
-          {
-            "A": 0,
-            "B": 15,
-            "NA": 15,
-            "NB": 0
-          },
-          {
-            "S": 15,
-            "C": 0
-          }
-        ],
-        [
-          {
-            "A": 15,
-            "B": 0,
-            "NA": 0,
-            "NB": 15
-          },
-          {
-            "S": 15,
-            "C": 0
-          }
-        ],
-        [
-          {
-            "A": 15,
-            "B": 15,
-            "NA": 0,
-            "NB": 0
-          },
-          {
-            "S": 0,
-            "C": 15
-          }
-        ]
-      ],
-      "solve_s": 289.438
+      ]
     }
   },
   "ports": {
@@ -528,16 +433,16 @@
   ],
   "steps": [],
   "stats": {
-    "parts": 5,
+    "parts": 3,
     "conditions": 12
   },
   "z3_version": "5.5.0",
-  "wall_time_s": 0.076,
+  "wall_time_s": 0.032,
   "queries": [
     {
       "name": "equivalence",
-      "file": "half_adder_dual_rail_v36_t2_n5.z3.0.smt2.gz",
-      "sha256": "a255730f4f178107edd7832d8088f112ec7808c1ba1a62a183027c57861747f2",
+      "file": "half_adder_dual_rail_v36_t2_n3.z3.0.smt2.gz",
+      "sha256": "b6572e512205351612877fc4b23d5cbce3e24b40a5929a65cf3f0726b54d005f",
       "expected": "unsat"
     }
   ]

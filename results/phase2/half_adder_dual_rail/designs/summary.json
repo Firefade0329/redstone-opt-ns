@@ -1,9 +1,9 @@
 [
  {
-  "name": "half_adder_dual_rail_v36_t2_n5",
+  "name": "half_adder_dual_rail_v36_t2_n3",
   "stack_volume": 36,
   "max_latency_gt": 2,
-  "component_count": 5,
+  "component_count": 3,
   "stacking": "free-standing",
   "provenance": "CP-SAT from an empty box",
   "testbench": true,

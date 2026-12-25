@@ -1,28 +1,10 @@
 {
   "format": 1,
   "circuit_name": "xor",
-  "circuit_sha256": "a03accd7266dd46c9ccd403e182a8751d4e032cdb4c233d830a79560d5806c6b",
+  "circuit_sha256": "2241f1008a32b091e5d0ba3bd309c43eb1c413df0ff6fb528f0b232dee227625",
   "circuit": {
     "name": "xor",
     "blocks": [
-      [
-        0,
-        0,
-        0,
-        "SOLID",
-        "U",
-        1,
-        0
-      ],
-      [
-        0,
-        0,
-        1,
-        "TORCH",
-        "S",
-        1,
-        0
-      ],
       [
         0,
         1,
@@ -223,6 +205,19 @@
       ]
     ],
     "metadata": {
+      "dims": [
+        2,
+        4,
+        4
+      ],
+      "tiling": {
+        "kind": "shift",
+        "pitch": 2,
+        "dy": 0,
+        "dz": 0
+      },
+      "next_slice": null,
+      "found_by": "",
       "inputs": [
         {
           "name": "A",
@@ -268,64 +263,7 @@
             4
           ]
         }
-      ],
-      "box": [
-        2,
-        4,
-        4
-      ],
-      "translations": [
-        [
-          2,
-          0,
-          0
-        ]
-      ],
-      "cost": 134,
-      "volume": 32,
-      "max_rt": 2,
-      "rows": [
-        [
-          {
-            "A": 0,
-            "B": 0
-          },
-          {
-            "S": 0
-          }
-        ],
-        [
-          {
-            "A": 0,
-            "B": 15
-          },
-          {
-            "S": 15
-          }
-        ],
-        [
-          {
-            "A": 15,
-            "B": 0
-          },
-          {
-            "S": 15
-          }
-        ],
-        [
-          {
-            "A": 15,
-            "B": 15
-          },
-          {
-            "S": 0
-          }
-        ]
-      ],
-      "search_s": 43.871,
-      "conflicts": 127546,
-      "seed": 1,
-      "workers": 4
+      ]
     }
   },
   "ports": {
@@ -376,27 +314,24 @@
       }
     ]
   },
-  "property": "xor: outputs = F(inputs) within 4 gt after any input change",
-  "method": "z3/fixpoint",
+  "property": "xor: any of 4 input vectors, held >= 16 gt; outputs final 4 gt after the last input change",
+  "method": "explicit-state search (all reachable states, all update orders)",
   "result": "proved",
   "reason": "",
-  "assumptions": [
-    "game rules as in docs/PHYSICS.md, 1 gt resolution; holds for every order of same-priority ticks and every arrival moment of inputs within a gt",
-    "inputs change only after the previous change has settled"
-  ],
+  "assumptions": [],
   "steps": [],
   "stats": {
-    "parts": 6,
-    "conditions": 2
-  },
-  "z3_version": "5.5.0",
-  "wall_time_s": 0.238,
-  "queries": [
-    {
-      "name": "equivalence",
-      "file": "xor_v32_t4_n6.z3.0.smt2.gz",
-      "sha256": "06782f307c6fe264e5a2ea069dc0be8a330b42c8796cef62e7b51d797a7b8c92",
-      "expected": "unsat"
+    "states": 92,
+    "circuit_states": 44,
+    "transitions": 105,
+    "max_switch_offs_per_torch_in_61_gt": {
+      "(0, 1, 0)": 2,
+      "(1, 2, 0)": 2,
+      "(1, 2, 2)": 3,
+      "(1, 2, 3)": 2
     }
-  ]
+  },
+  "z3_version": "",
+  "wall_time_s": 0.001,
+  "queries": []
 }

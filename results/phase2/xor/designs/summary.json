@@ -1,9 +1,9 @@
 [
  {
-  "name": "xor_v32_t4_n6",
+  "name": "xor_v32_t4_n5",
   "stack_volume": 32,
   "max_latency_gt": 4,
-  "component_count": 6,
+  "component_count": 5,
   "stacking": "every 2 blocks",
   "provenance": "CP-SAT from an empty box",
   "testbench": true,

@@ -492,7 +492,7 @@ def test_task_files_keep_all_their_limits():
 
 
 def test_stack_files_of_ports_whose_names_end_in_a_digit(tmp_path):
-    path = ROOT / "results/phase2/xor/designs/xor_v32_t4_n6.json"
+    path = ROOT / "results/phase2/xor/designs/xor_v32_t4_n5.json"
     raw, f = spec("xor").model_dump(), Found.load(path)
     names = dict(zip((p["name"] for p in raw["ports"]["inputs"]), ("A0", "A1")))
     for p in raw["ports"]["inputs"]:
