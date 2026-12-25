@@ -9,5 +9,16 @@
   "testbench": true,
   "z3": "proved",
   "search": "proved"
+ },
+ {
+  "name": "analog_updown_integrator_v45_t6_n5",
+  "stack_volume": 45,
+  "max_latency_gt": 6,
+  "component_count": 5,
+  "stacking": "free-standing",
+  "provenance": "from scratch",
+  "testbench": true,
+  "z3": "proved",
+  "search": "proved"
  }
 ]

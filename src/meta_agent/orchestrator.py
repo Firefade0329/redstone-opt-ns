@@ -44,6 +44,7 @@ from ..solver.cpsat_layout import EmbedResult, LayoutCompressor, embed
 from ..solver.cpsat_lattice import Tiling, ab_pair, periodic, single
 from ..solver.cpsat_physics import PALETTE_BASIC, Builder, Encoder, Problem, Structure, post_problem
 from ..solver.cutting_planes import solve_with_cuts
+from ..solver.grow import LayoutGrower
 from ..solver.lns import compress, solution_from_circuit
 from ..solver.place_route import (PALETTE_WIRES, Netlist, PlaceJob, loss_ranges, place, repeater_variants,
                                   search_netlists)
@@ -52,7 +53,7 @@ from . import dsl, prompts
 from .pareto_archive import METRICS, Design, ParetoArchive, stack_text
 from .task import NO_TILING, Task, Tiling as Stacking, TruthTask, Verdict, part_count, stack_volume
 
-ACTIONS = ("netlists", "fit", "place", "squeeze", "compress", "exact", "stop")
+ACTIONS = ("netlists", "fit", "place", "grow", "squeeze", "compress", "exact", "stop")
 #: cells of the largest box that is worth a complete search
 EXACT_LIMIT = 40
 #: ``Known.fits`` value: proven that the network does not fit
@@ -256,6 +257,8 @@ class OfflineArchitect:
     ROOMY = 12
     #: exact placement gets slow beyond this many parts or cells
     FIT_PARTS, FIT_CELLS = 9, 220
+    #: from this many parts on layouts are grown window by window, in boxes with this many cells per part
+    GROW_PARTS, GROW_ROOM = 7, 35
 
     def __init__(self, seed: int = 0) -> None:
         self.seed = seed
@@ -281,7 +284,7 @@ class OfflineArchitect:
             for r in reversed(v.records):
                 if r["action"] == "netlists" or r["archived"]:
                     break
-                idle += r["action"] in ("fit", "place")
+                idle += r["action"] in ("fit", "place", "grow")
                 dropped += r.get("dropped", 0)
             if dropped > len(v.known) or idle >= 8 and not len(v.archive):
                 n = Counter(len(k.net.parts) for k in v.known).most_common(1)[0][0]
@@ -331,7 +334,7 @@ class OfflineArchitect:
         spec, tried, turns, spent = v.task.spec, Counter(), Counter(), Counter()
         for r in v.records:
             spent[r["action"]] += r["used_s"]
-            if r["action"] in ("fit", "place", "exact"):
+            if r["action"] in ("fit", "place", "grow", "exact"):
                 goal = (r["max_latency_gt"], r["parts"])
                 tried[_case(r["action"], r["box"], r["tiling"], goal)] += 1
                 turns[goal] += 1
@@ -343,7 +346,7 @@ class OfflineArchitect:
                 continue
             limits = {"max_latency_gt": cap} | ({"component_count": parts} if parts else {})
             best = v.archive.best("stack_volume", **limits)
-            misses = sum(r["action"] in ("fit", "place") and (r["max_latency_gt"], r["parts"]) == goal
+            misses = sum(r["action"] in ("fit", "place", "grow") and (r["max_latency_gt"], r["parts"]) == goal
                          and not r["archived"] for r in v.records)
             limit = best.metrics["stack_volume"] if best else 10 ** 6
             size = median(len(k.net.parts) for k in nets)
@@ -373,19 +376,25 @@ class OfflineArchitect:
                     box, t = min(small, key=rank)
                     return Proposal("exact", seconds=max(30.0, 3 * self.unit), box=box, tiling=t, **how)
             # Annealing alternates between boxes below the limit and roomy ones, whose layouts are squeezed afterwards.
-            # Half of the time goes to exact placement, which is hopeless for large cases.
+            # Most of the time goes to exact placement, which is hopeless for large cases.
             ways = [("place", aim, below)]
             if best:
                 ways.insert(misses % 2, ("place", 1.6 * limit, boxes(limit, 2 * limit)))
             if size <= self.FIT_PARTS:
                 fit = ("fit", aim, [g for g in below if volume(*g) <= self.FIT_CELLS])
-                ways.insert(0 if spent["fit"] <= spent["place"] else 2, fit)
+                ways.insert(0 if spent["fit"] <= 3 * spent["place"] else 2, fit)
+            if size >= self.GROW_PARTS:
+                # both fail on many parts; growing them step by step takes minutes, but it gets there
+                roomy = 1.6 * limit if best else size * self.GROW_ROOM
+                ways.insert(0, ("grow", roomy, boxes(limit if best else 0, 2.5 * roomy)))
             action, aim, some = next((w for w in ways if w[2]), ("", aim, []))
             if not some or not below:
                 continue
             box, t = min(some, key=rank)
             seconds = max(40.0, 2 * self.unit) if action == "fit" else self.unit
-            if best and volume(box, t) >= limit:
+            if action == "grow":
+                seconds = max(300.0, v.total_s / 5)
+            elif best and volume(box, t) >= limit:
                 seconds, how["why"] = 4 * self.unit, f"a roomy start, to be squeezed below volume {limit}"
             return Proposal(action, seconds=seconds * 2 ** min(tried[_case(action, box, t, goal)], 4), box=box,
                             tiling=t, **how)
@@ -502,7 +511,7 @@ def parse_reply(text: str, view: View, author: str = "llm") -> Proposal:
         p.design = whole("design", d.get("design"), 0, len(view.archive) - 1)
     if p.action == "netlists" and not p.sketch and p.parts is None:
         raise ValueError("netlists needs parts or a sketch")
-    if p.action in ("fit", "place", "exact"):
+    if p.action in ("fit", "place", "grow", "exact"):
         sk = dsl.parse(p.sketch) if p.sketch else None
         if p.box is None and not (sk and sk.box):
             raise ValueError(f"{p.action} needs a box")
@@ -583,6 +592,9 @@ def diagnose_table(problem: Problem, box: Coord, tiling: Tiling, spots: Mapping[
 # the loop
 # ------------------------------------------------------------------------------------------------
 class Orchestrator:
+    #: typical time to place one network in a small box, or to prove that it does not fit
+    FIT_SECONDS = 3.0
+
     def __init__(self, spec: CircuitSpec, out: str | Path, architect: Architect | None = None, *, threads: int = 2,
                  seed: int = 0, metrics: Sequence[str] = METRICS, first_runs: Sequence[Run] | None = None,
                  need_z3: bool = True, log: Any = print) -> None:
@@ -737,12 +749,12 @@ class Orchestrator:
         fixed = {c: [b] for c, b in sk.fixed.items()} if sk else None
         count: Counter[str] = Counter()
         with multiprocessing.get_context("fork").Pool(self.threads) as pool:
-            nets = self._sound(pool, listed, 4 * self.threads, end - p.seconds / 2, rec)
+            nets = self._sound(pool, listed, int(self.threads * p.seconds / self.FIT_SECONDS), end - p.seconds / 2, rec)
             nets.sort(key=lambda k: k.fits.get(name, 0.0))
             jobs = [(i, k.net, box, ins, outs, dict(tiling), dict(
                 link=task.link if stacked else None, exact=bool(k.net.slack) or task.analog_out, domains=fixed,
                 name=self.spec.name, seed=self.seed + 100 * len(self.records) + i),
-                max(p.seconds / 2, 2 * k.fits.get(name, 0.0)), end)
+                max(5 * self.FIT_SECONDS, 2 * k.fits.get(name, 0.0)), end)
                 for i, k in enumerate(nets)]
             for i, r in pool.imap_unordered(_fit_one, jobs):
                 k = nets[i]
@@ -837,6 +849,38 @@ class Orchestrator:
             self._learn(v, entry, rec)
             pool = [q for q in pool if q.fails < 3 and q in self.known]
         return f"{where}: {rec['found']} layouts, all refuted by the checker"
+
+    def _grow(self, p: Proposal, rec: dict[str, Any]) -> str:
+        """Layouts built up window by window, one chain per process; the first complete one is then tightened."""
+        end, task = time.monotonic() + p.seconds, self.task
+        listed, box, tiling, sk = self._candidates(p, rec)
+        if sk and sk.fixed:
+            raise ValueError("grow starts from an empty box; use fit or place for sketches with fixed blocks")
+        stacked, where = tiling["kind"] != "none", self._where(p, box, tiling)
+        ins, outs = task.in_ports(box, tiling), task.out_ports(box, tiling)
+        gaps = []
+        with multiprocessing.get_context("fork").Pool(self.threads) as pool:
+            nets = self._sound(pool, listed, 2 * self.threads, end - p.seconds / 2, rec)
+            if not nets:
+                return f"{where}: no known network is left for this request"
+            jobs = [(nets[i % len(nets)], LayoutGrower(
+                nets[i % len(nets)].net, box, ins, outs, tiling, task.link if stacked else None,
+                bool(nets[i % len(nets)].net.slack) or task.analog_out, self.seed + 1000 * len(self.records) + i,
+                self.spec.name), end - p.seconds / 5) for i in range(self.threads)]
+            for i, (f, gap) in pool.imap_unordered(_grow_one, [(i, g, e) for i, (_, g, e) in enumerate(jobs)]):
+                gaps.append(gap)
+                if f is None:
+                    continue
+                rec["found"] += 1
+                entry, v = jobs[i][0], task.verify(f, box, tiling)
+                if not v.ok:
+                    self._learn(v, entry, rec)
+                    continue
+                pool.terminate()
+                texts = [self._admit(f, box, tiling, v, entry.origin, rec)]
+                texts += self._tighten(f, box, tiling, entry.net, entry.origin, rec, max(30.0, end - time.monotonic()))
+                return f"{where}: " + "; ".join(texts)
+        return f"{where}: no complete layout; the best one lacks {min(gaps)} connections"
 
     @staticmethod
     def _rank(pool: Sequence[Known], notes: Sequence[str]) -> float | None:
@@ -1056,6 +1100,11 @@ def _fit_one(job: tuple) -> tuple[int, EmbedResult | None]:
     i, net, box, ins, outs, tiling, options, seconds, end = job
     left = min(seconds, end - time.monotonic())
     return i, embed(net, box, ins, outs, tiling, time_limit=left, **options) if left > 2 else None
+
+
+def _grow_one(job: tuple[int, LayoutGrower, float]) -> tuple[int, tuple[Found | None, int]]:
+    i, grower, end = job
+    return i, (grower.run(max(1.0, end - time.monotonic())), grower.missing)
 
 
 def _netlist(d: Mapping[str, Any]) -> Netlist:

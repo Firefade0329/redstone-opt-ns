@@ -593,7 +593,7 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
 
     if partial:
         blocks_used = sum(a for table in wire.values() for a in table.values() if not isinstance(a, bool))
-        b.m.minimize(20 * sum(lacks.values()) + blocks_used)
+        b.m.minimize(20 * sum(lacks.values()) + blocks_used)          # fixed blocks are left out here
 
     # -- solve ----------------------------------------------------------------------------------------------
     solver = cp_model.CpSolver()
@@ -616,7 +616,7 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     stats["cells"] = {}
     if partial:
         stats["missing"] = [k for k, a in lacks.items() if on(a)]
-        stats["cost"] = solver.objective_value
+        stats["cost"] = 20 * len(stats["missing"]) + sum(b.block_type in wire for b in blocks.values())
     for i, spots in enumerate(put):
         for (v, d), a in spots.items():
             if on(a):

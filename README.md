@@ -18,7 +18,7 @@
 不开游戏也能看摆法，逐层打印：
 
 ```bash
-python -m src.export show results/phase3/hex_memory/designs/hex_memory_v60_t10_n4.litematic
+python -m src.export show results/phase3/hex_memory/designs/hex_memory_v48_t10_n4.litematic
 ```
 
 ## 安装

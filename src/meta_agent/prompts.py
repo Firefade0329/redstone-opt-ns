@@ -45,7 +45,9 @@ netlists  look for networks. Either "parts" (any network with that many timed pa
 fit       put known networks (with "parts": only those with at most that many) into a box: "box" [x, y, z] and
           "tiling". Complete search for one network after the other: a layout or a proof that this network does
           not fit. The best choice up to about 9 parts and 200 cells.
-place     the same by simulated annealing, for larger networks and boxes.
+place     the same by simulated annealing, which is quick on roomy boxes but proves nothing.
+grow      for 7 parts and more: starts from scattered parts and adds one connection after the other, moving what is
+          in the way. Give it about 35 cells per part and at least 300 seconds; the result is tightened afterwards.
 squeeze   take planes of blocks out of an archived design (its number in "design"), one after the other, and place
           the parts next to the cut anew. The network stays the same.
 compress  re-solve small windows of an archived design exactly, which may change the network (truth tables only).
