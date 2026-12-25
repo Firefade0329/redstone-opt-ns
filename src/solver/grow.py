@@ -4,8 +4,9 @@ The parts start scattered in the box without any wiring. Each step frees a few d
 ends of a connection that is still missing or along a path between them, and lets ``cpsat_route`` find the best
 content for them while everything else stays. "Best" is as many connections as possible, then as few blocks as
 possible, so finished wiring keeps shrinking and makes room. A connection that stays missing gets more and more
-valuable, until others are given up for it and have to find another way. Nothing unwanted ever appears on the way: a layout
-without missing connections realises the network exactly.
+valuable, until others are given up for it and have to find another way. When nothing helps any longer, much larger
+pieces are filled anew. Nothing unwanted ever appears on the way: a layout without missing connections realises the
+network exactly.
 """
 from __future__ import annotations
 
@@ -90,8 +91,8 @@ class LayoutGrower:
         cells = list(product(*map(range, self.dims)))
         ports = {p.name: p.coord for p in (*guess.inputs, *guess.outputs)}
         dom = {v: self._states() if v in free else [guess.circuit.get(v)] for v in cells}
-        near = [replace(p, cells=[v for v in (cells if p.cells is None else p.cells) if v in free or v == ports[p.name]])
-                for p in (*self.inputs, *self.outputs)]
+        near = [replace(p, cells=[v for v in (cells if p.cells is None else p.cells)
+                                  if v in free or v == ports[p.name]]) for p in (*self.inputs, *self.outputs)]
         if any(not p.cells for p in near):
             return None
         k = len(self.inputs)
@@ -112,7 +113,7 @@ class LayoutGrower:
             # with little left to do, wander among equally good layouts most of the time
             late = len(cur.missing) <= self.seek
             room = best[1] + self.spare if late and rng.random() < .75 else None
-            new = self._window(cur, rng, cells, worth, 2 if self.steps - gain > self.stuck else 1, room)
+            new = self._window(cur, rng, cells, worth, self.steps - gain > self.stuck, room)
             if new and (cost(new) <= cost(cur) or room and cost(new) - new.wiring <= cost(cur) - cur.wiring):
                 cur = new
                 if (now := (len(cur.missing), cur.wiring)) < best:
@@ -154,14 +155,14 @@ class LayoutGrower:
         return None
 
     def _window(self, cur: _State, rng: random.Random, cells: Sequence[Coord],
-                worth: Mapping[tuple[Any, ...], float], more: float, room: int | None = None
+                worth: Mapping[tuple[Any, ...], float], stuck: bool, room: int | None = None
                 ) -> _State | None:
-        """Fill some cells anew."""
+        """Fill some cells anew, twice as many with far more time when small steps do not help any longer."""
         n, layout = len(self.net.parts), cur.layout
         ports = {p.name: p.coord for p in (*layout.inputs, *layout.outputs)}
         ends = self._gap(cur, ports, rng) if rng.random() < .65 else [rng.choice(cells)]
         rng.shuffle(ends)
-        most = min(rng.choice(self.windows), int(self.share * len(cells)))
+        most = min(rng.choice(self.windows) * (1 + stuck), int((self.share + .2 * stuck) * len(cells)))
         free = self._corridor(*ends, rng, cells, most) if len(ends) == 2 and rng.random() < .55 else \
             self._boxes(ends, rng, cells, most)
         states = self._states()
@@ -175,7 +176,7 @@ class LayoutGrower:
 
         keep = [None if cur.cells[i] in free else cur.cells[i] for i in range(n)]
         return self._solve([movable(p) for p in self.inputs], [movable(p) for p in self.outputs], dom, keep, rng,
-                           more * self.step_time, cur, worth, room)
+                           self.step_time * (8 if stuck else 1), cur, worth, room, self.patience * (10 if stuck else 1))
 
     def _gap(self, cur: _State, ports: Mapping[str, Coord], rng: random.Random) -> list[Coord]:
         """Both ends of a missing connection: where it has to go, and the closest place that has the signal."""
@@ -228,11 +229,12 @@ class LayoutGrower:
 
     def _solve(self, ins: Sequence[InPort], outs: Sequence[OutPort], dom: Mapping[Coord, list[BlockState]],
                near: Sequence[Coord | None], rng: random.Random, seconds: float, start: _State | None = None,
-               worth: Mapping[tuple[Any, ...], float] | None = None, room: int | None = None) -> _State | None:
+               worth: Mapping[tuple[Any, ...], float] | None = None, room: int | None = None,
+               patience: float | None = None) -> _State | None:
         late = start is not None and len(start.missing) <= self.seek
         _, found, stats = route(self.net, self.dims, ins, outs, self.tiling, link=self.link, exact=self.exact,
                                 partial=True, domains=dom, near=near, radius=0, hint=start and start.layout,
                                 hint_cells=start and start.cells, worth=worth, seek=.6 * seconds if late else 0,
-                                room=room, time_limit=seconds, patience=self.patience / (1 + 2 * late),
+                                room=room, time_limit=seconds, patience=(patience or self.patience) / (1 + 2 * late),
                                 seed=rng.randrange(10 ** 6), name=self.name)
         return _State(found, stats["wiring"], stats["missing"], stats["cells"], stats["nets"]) if found else None
