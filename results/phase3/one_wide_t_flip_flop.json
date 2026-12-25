@@ -1,0 +1,95 @@
+[
+ {
+  "box": [
+   1,
+   4,
+   6
+  ],
+  "stacking": "shift",
+  "blocks_per_slice": 1,
+  "palette": [
+   "SOLID",
+   "GLASS",
+   "DUST",
+   "TORCH",
+   "REPEATER:1",
+   "REPEATER:2",
+   "REPEATER:3",
+   "REPEATER:4",
+   "COMP_CMP",
+   "COMP_SUB",
+   "TARGET",
+   "RS_BLOCK"
+  ],
+  "pulse_widths_gt": [
+   4,
+   10
+  ],
+  "settle_gt": 16,
+  "status": "INFEASIBLE",
+  "seconds": 90.1,
+  "circuit": null
+ },
+ {
+  "box": [
+   1,
+   4,
+   6
+  ],
+  "stacking": "mirror_x",
+  "blocks_per_slice": 1,
+  "palette": [
+   "SOLID",
+   "GLASS",
+   "DUST",
+   "TORCH",
+   "REPEATER:1",
+   "REPEATER:2",
+   "REPEATER:3",
+   "REPEATER:4",
+   "COMP_CMP",
+   "COMP_SUB",
+   "TARGET",
+   "RS_BLOCK"
+  ],
+  "pulse_widths_gt": [
+   4,
+   10
+  ],
+  "settle_gt": 16,
+  "status": "INFEASIBLE",
+  "seconds": 88.4,
+  "circuit": null
+ },
+ {
+  "box": [
+   1,
+   4,
+   6
+  ],
+  "stacking": "mirror_z",
+  "blocks_per_slice": 1,
+  "palette": [
+   "SOLID",
+   "GLASS",
+   "DUST",
+   "TORCH",
+   "REPEATER:1",
+   "REPEATER:2",
+   "REPEATER:3",
+   "REPEATER:4",
+   "COMP_CMP",
+   "COMP_SUB",
+   "TARGET",
+   "RS_BLOCK"
+  ],
+  "pulse_widths_gt": [
+   4,
+   10
+  ],
+  "settle_gt": 16,
+  "status": "INFEASIBLE",
+  "seconds": 1184.8,
+  "circuit": null
+ }
+]
