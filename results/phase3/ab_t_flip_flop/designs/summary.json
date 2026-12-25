@@ -1,0 +1,26 @@
+[
+ {
+  "name": "ab_t_flip_flop_v36_t10_n5",
+  "stack_volume": 36,
+  "max_latency_gt": 10,
+  "component_count": 5,
+  "stacking": "mirrored in z every 2 blocks, +3 z",
+  "provenance": "from scratch",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved"
+ },
+ {
+  "name": "ab_t_flip_flop_v48_t8_n5",
+  "stack_volume": 48,
+  "max_latency_gt": 8,
+  "component_count": 5,
+  "stacking": "mirrored in z every 3 blocks",
+  "provenance": "from scratch",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved"
+ }
+]

@@ -137,21 +137,26 @@ class Task:
     max_loss = 2
     consts = False
 
-    def port_cells(self, box: Coord, stacked: bool, as_input: bool) -> list[Coord]:
-        """Side faces that stay reachable: the two z faces in a stack along x, all four otherwise."""
+    def port_cells(self, box: Coord, tiling: Tiling, as_input: bool) -> list[Coord]:
+        """Faces that stay reachable: all four sides of a free-standing module, the two z faces in a stack along x.
+        Two rows of mirrored copies hide the inner z face from each other, so there it is the outer one or the top."""
         x, y, z = box
+        sides, dz = {0, z - 1}, tiling.get("dz", 0)
+        rows = tiling["kind"].startswith("mirror") and dz != 0
+        if rows:
+            sides = {0 if dz > 0 else z - 1}
         return [(a, b, c) for a in range(x) for b in range(1 if as_input else 0, y) for c in range(z)
-                if c in (0, z - 1) or (not stacked and a in (0, x - 1))]
+                if c in sides or (rows and b == y - 1) or (tiling["kind"] == "none" and a in (0, x - 1))]
 
-    def in_ports(self, box: Coord, stacked: bool) -> list[InPort]:
-        linked = self.link[1] if self.link and stacked else None
-        cells = self.port_cells(box, stacked, True)
+    def in_ports(self, box: Coord, tiling: Tiling) -> list[InPort]:
+        linked = self.link[1] if self.link and tiling["kind"] != "none" else None
+        cells = self.port_cells(box, tiling, True)
         return [InPort(p.name, None if p.name == linked else cells, p.domain == "analog_15")
                 for p in self.spec.ports.inputs]
 
-    def out_ports(self, box: Coord, stacked: bool) -> list[OutPort]:
-        linked = self.link[0] if self.link and stacked else None
-        return [OutPort(p.name, self.modes[p.name], None if p.name == linked else self.port_cells(box, stacked, False),
+    def out_ports(self, box: Coord, tiling: Tiling) -> list[OutPort]:
+        linked = self.link[0] if self.link and tiling["kind"] != "none" else None
+        return [OutPort(p.name, self.modes[p.name], None if p.name == linked else self.port_cells(box, tiling, False),
                         analog=p.domain == "analog_15") for p in self.spec.ports.outputs]
 
     # -- behaviour ----------------------------------------------------------------------------------------
@@ -334,6 +339,29 @@ class Task:
                                                  "coord": tuple(a + b for a, b in zip(p.coord, off[k]))})
         ins = [move(p, k) for k in range(n) for p in f.inputs if k == 0 or p.name != self.link[1]]
         return world, ins, [move(p, k) for k in range(n) for p in f.outputs]
+
+    def row(self, f: Found, dims: Coord, tiling: Tiling, next_slice: Coord | None = None, n: int = 4
+            ) -> tuple[Circuit, list[PortSpec], list[PortSpec]]:
+        """The first ``n`` copies of a stack, linked ones driving each other. Ports are named as in ``stack``."""
+        cell = copies(f, dims, tiling)
+        if cell is None:
+            raise ValueError("a free-standing module has no stack")
+        if self.link:
+            return self.stack(f, next_slice, n)
+        world, ins, outs = Circuit(name=f"{f.circuit.name}_x{n}"), [], []
+        for k in range(n):
+            c, ports = f.circuit, (f.inputs, f.outputs)
+            if isinstance(cell, ABPair):
+                step = tuple(k // 2 * a for a in cell.lattice.basis[0])
+                if k % 2:
+                    c, ports = cell.b, tuple(map(cell.ports_b, ports))
+            else:
+                step = tuple(k * a for a in cell.basis[0])
+            world = world.merge(c.translate(step))
+            for have, more in zip((ins, outs), ports):
+                have += [p.model_copy(update={"name": f"{p.name}{k}",
+                                              "coord": tuple(a + b for a, b in zip(p.coord, step))}) for p in more]
+        return world, ins, outs
 
     def check_stack(self, f: Found, step: Coord) -> str:
         raise ValueError("this kind of task does not support carry links")

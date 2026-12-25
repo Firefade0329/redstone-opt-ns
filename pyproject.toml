@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "hypothesis", "maturin"]
+dev = ["pytest"]
 # only for `python -m src.meta_agent.orchestrator --llm`
 llm = ["anthropic>=1.0"]
 

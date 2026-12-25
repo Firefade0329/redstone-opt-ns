@@ -1,0 +1,397 @@
+{
+  "format": 1,
+  "circuit_name": "ab_t_flip_flop",
+  "circuit_sha256": "c0171edd056323b7d67ac28847237f80dfd5c4be920bce8f25046edcc5702af1",
+  "circuit": {
+    "name": "ab_t_flip_flop",
+    "blocks": [
+      [
+        0,
+        0,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        1,
+        "TORCH",
+        "S",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        2,
+        "REPEATER",
+        "N",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        1,
+        "REPEATER",
+        "E",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        2,
+        "REPEATER",
+        "N",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        2,
+        "TORCH",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        3,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        3,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ]
+    ],
+    "metadata": {
+      "tiling": {
+        "kind": "mirror_z",
+        "pitch": 3,
+        "dy": 0,
+        "dz": 0
+      },
+      "inputs": [
+        {
+          "name": "CLK",
+          "coord": [
+            1,
+            1,
+            3
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Q",
+          "coord": [
+            2,
+            3,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4,
+            5,
+            6,
+            7,
+            8
+          ]
+        }
+      ],
+      "dims": [
+        3,
+        4,
+        4
+      ],
+      "metrics": {
+        "stack_volume": 48,
+        "max_latency_gt": 8,
+        "component_count": 5
+      },
+      "provenance": "from scratch",
+      "netlist": "{\"parts\": [[\"TORCH\", 1, [[2, 1]], 0, [], 0], [\"REPEATER\", 1, [[5, 0]], 0, [], 0], [\"REPEATER\", 1, [[0, 0]], 0, [[3, 0]], 0], [\"REPEATER\", 1, [[4, 1], [5, 2]], 0, [], 0], [\"TORCH\", 1, [[1, 0]], 0, [], 0]], \"outs\": [[[2, 0]]], \"inputs\": [\"CLK\"], \"outputs\": [\"Q\"]}",
+      "next_slice": null
+    }
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "CLK",
+        "coord": [
+          1,
+          1,
+          3
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "Q",
+        "coord": [
+          2,
+          3,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ]
+      }
+    ]
+  },
+  "property": "ab_t_flip_flop: 2-state machine closed under input pulses",
+  "method": "z3 induction over pulses",
+  "result": "proved",
+  "reason": "",
+  "assumptions": [
+    "at least 16 gt between the end of one pulse and the start of the next",
+    "game rules as in docs/PHYSICS.md, 1 gt resolution; holds for every order of same-priority ticks and every arrival moment of inputs within a gt",
+    "torch burn-out is not part of this proof"
+  ],
+  "steps": [
+    {
+      "property": "ab_t_flip_flop: table 'rest' (2 states) rests with the right outputs",
+      "method": "evaluation",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "ab_t_flip_flop: pulse on CLK, 4..20 gt wide, settled 16 gt after it",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    }
+  ],
+  "stats": {
+    "states": 2,
+    "min_gap_gt": 16,
+    "notes": [
+      "pulses on CLK may be arbitrarily long (>= 4 gt)"
+    ]
+  },
+  "z3_version": "5.5.0",
+  "wall_time_s": 0.895,
+  "queries": [
+    {
+      "name": "pulse on CLK, 4..20 gt wide, settled 16 gt after it",
+      "file": "ab_t_flip_flop_v48_t8_n5.z3.0.smt2.gz",
+      "sha256": "d253d04df5ee0ecbd30d5078c1fefb161a0c856a5b5d59c3b195d4a1bbd4dbf0",
+      "expected": "unsat"
+    }
+  ]
+}

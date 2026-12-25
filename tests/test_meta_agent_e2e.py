@@ -288,8 +288,9 @@ def test_export_writes_schematics_and_certificates(tmp_path):
     (row,) = a.export(s, tmp_path)
     assert row["z3"] == row["search"] == "proved" and row["stack_volume"] == 72
     assert import_litematic(tmp_path / f"{row['name']}.litematic").block_count() == f.circuit.block_count()
-    certificates = sorted(tmp_path.glob("*.cert.json"))
-    assert len(certificates) == 2 and all(recheck_certificate(c) for c in certificates)
+    assert len(list(tmp_path.glob("*.cert.json"))) == 2
+    (certificate,) = tmp_path.glob("*.z3.cert.json")
+    assert recheck_certificate(certificate).ok
     assert Found.load(tmp_path / f"{row['name']}.json").circuit.blocks == f.circuit.blocks
 
 
@@ -456,4 +457,5 @@ def test_end_to_end_from_scratch(name, minutes, tmp_path):
     for d in res["designs"]:
         assert d["z3"] == d["search"] == "proved" and d["provenance"] == "from scratch"
         assert (tmp_path / "designs" / f"{d['name']}.litematic").exists()
-    assert all(recheck_certificate(c) for c in (tmp_path / "designs").glob("*.cert.json"))
+    certificates = list((tmp_path / "designs").glob("*.z3.cert.json"))
+    assert len(certificates) == len(res["designs"]) and all(recheck_certificate(c).ok for c in certificates)

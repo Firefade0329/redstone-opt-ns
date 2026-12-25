@@ -108,10 +108,12 @@ class Known:
 def width_allows(net: Netlist, tiling: Stacking) -> bool:
     """False if the network needs parts across a stack that is too narrow for them. A repeater is locked by a part
     that points at its side; that part, the cell behind it and the repeater are three cells in a row, so less than
-    three blocks per slice leave one of them to a neighbour. One block per slice leaves no side at all."""
-    if tiling["kind"] == "none" or tiling["pitch"] > 2:
+    three blocks leave one of them to a neighbour. One block leaves no side at all. Mirrored copies in a row of
+    their own give each slice twice its pitch."""
+    if tiling["kind"] == "none":
         return True
-    return not any(side and (kind == "REPEATER" or tiling["pitch"] == 1) for kind, _, _, _, side, _ in net.parts)
+    wide = tiling["pitch"] * (2 if tiling["kind"] != "shift" and tiling.get("dz") else 1)
+    return wide > 2 or not any(side and (kind == "REPEATER" or wide == 1) for kind, _, _, _, side, _ in net.parts)
 
 
 def recipe(net: Netlist) -> tuple[str, ...]:
@@ -213,7 +215,21 @@ def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
         for pitch in range(max(1, want - 2), want + 3):
             out += [((pitch, y, z), {"kind": kind, "pitch": pitch, "dy": 0, "dz": 0})
                     for y in range(2, top + 1) for z in range(2, deep + 1)]
+            if kind == "mirror_z":
+                # all mirrored copies in a second row, back to back with the first or one block into it
+                out += [((2 * pitch, y, z), {"kind": kind, "pitch": pitch, "dy": 0, "dz": dz})
+                        for y in range(2, top + 1) for z in range(2, deep) for dz in (z - 1, z) if z + dz <= deep]
     return out
+
+
+def resized(tiling: Stacking, old: Coord, new: Coord) -> dict[str, Any]:
+    """The same stacking for a box of another size: neighbours stay as close as they were."""
+    if tiling["kind"] == "none":
+        return dict(tiling)
+    dz = tiling.get("dz", 0)
+    if dz and tiling["kind"] != "shift":
+        dz += (new[2] - old[2]) * (1 if dz > 0 else -1)
+    return {**tiling, "pitch": -(-tiling["pitch"] * new[0] // old[0]), "dz": dz}
 
 
 def place_name(box: Sequence[int], tiling: Stacking) -> str:
@@ -221,7 +237,10 @@ def place_name(box: Sequence[int], tiling: Stacking) -> str:
 
 
 def volume(box: Coord, tiling: Stacking) -> int:
-    return (box[0] if tiling["kind"] == "none" else tiling["pitch"]) * box[1] * box[2]
+    if tiling["kind"] == "none":
+        return box[0] * box[1] * box[2]
+    dy, dz = (abs(tiling.get(k, 0)) if tiling["kind"] != "shift" else 0 for k in ("dy", "dz"))
+    return tiling["pitch"] * (box[1] + dy) * (box[2] + dz)
 
 
 class OfflineArchitect:
@@ -709,7 +728,7 @@ class Orchestrator:
         end, task = time.monotonic() + p.seconds, self.task
         listed, box, tiling, sk = self._candidates(p, rec)
         stacked, name, where = tiling["kind"] != "none", place_name(box, tiling), self._where(p, box, tiling)
-        ins, outs = task.in_ports(box, stacked), task.out_ports(box, stacked)
+        ins, outs = task.in_ports(box, tiling), task.out_ports(box, tiling)
         for q in (*ins, *outs) if sk else ():
             q.cells = sk.port_cells(q.name, box, isinstance(q, InPort)) or q.cells
         fixed = {c: [b] for c, b in sk.fixed.items()} if sk else None
@@ -778,7 +797,7 @@ class Orchestrator:
         if not pool:
             return "no known network fits this request"
         stacked, where = tiling["kind"] != "none", self._where(p, box, tiling)
-        ins, outs = task.in_ports(box, stacked), task.out_ports(box, stacked)
+        ins, outs = task.in_ports(box, tiling), task.out_ports(box, tiling)
         fixed = {}
         if sk:
             fixed = {"fixed": [_raw(c, b) for c, b in sk.fixed.items()]}
@@ -896,18 +915,18 @@ class Orchestrator:
         """Every smaller layout on the way is a candidate for the archive."""
         task, texts, stacked = self.task, [], tiling["kind"] != "none"
 
-        def narrower(b: Coord) -> Stacking:
-            return {**tiling, "pitch": b[0]} if stacked else tiling
-
         def accept(g: Found, b: Coord) -> bool:
-            v = task.verify(g, b, narrower(b))
+            t = resized(tiling, box, b)
+            v = task.verify(g, b, t)
             if v.ok:
-                texts.append(f"{place_name(b, narrower(b))}: {self._admit(g, b, narrower(b), v, provenance, rec, parent)}")
+                texts.append(f"{place_name(b, t)}: {self._admit(g, b, t, v, provenance, rec, parent)}")
             else:
                 self._learn(v, None, rec)
             return v.ok
 
-        LayoutCompressor(net, narrower, lambda b: (task.in_ports(b, stacked), task.out_ports(b, stacked)), accept,
+        LayoutCompressor(net, lambda b: resized(tiling, box, b),
+                         lambda b: tuple(ports(b, resized(tiling, box, b)) for ports in (task.in_ports, task.out_ports)),
+                         accept,
                          task.link if stacked else None, bool(net.slack) or task.analog_out,
                          step_time=max(12.0, seconds / 8), processes=self.threads,
                          seed=self.seed + len(self.records)).run(f, box, seconds)
@@ -935,8 +954,7 @@ class Orchestrator:
 
     # -- complete search of a small box -------------------------------------------------------------------
     def _spots(self, box: Coord, tiling: Stacking) -> dict[str, list[Coord]]:
-        stacked = tiling["kind"] != "none"
-        return {q.name: list(q.cells) for q in (*self.task.in_ports(box, stacked), *self.task.out_ports(box, stacked))
+        return {q.name: list(q.cells) for q in (*self.task.in_ports(box, tiling), *self.task.out_ports(box, tiling))
                 if q.cells is not None}
 
     def _exact(self, p: Proposal, rec: dict[str, Any]) -> str:

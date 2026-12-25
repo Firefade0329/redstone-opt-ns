@@ -1,6 +1,84 @@
 # RedstoneOpt-NS
 
-Synthesis, compression and formal verification of static redstone circuits
-(Minecraft Java 1.20–1.21; no pistons, observers or entities).
+给一份任务说明，电脑自己设计红石电路：找出电路，摆好方块，压到尽量小，证明它不会出错，最后导出 `.litematic` 投影文件。
 
-Work in progress. See `docs/PHYSICS.md` for the rules the engine follows.
+适用范围：Minecraft **Java 版 1.20–1.21**，只用静态红石元件（红石粉、火把、中继器、比较器、标靶、红石块、
+实体块、玻璃）。不含活塞、侦测器、容器和实体。基岩版的规则不同，这里的电路没有在基岩版上验证过。
+
+<!-- RESULTS -->
+
+## 拿来就用
+
+1. 从 `results/` 里挑一个 `.litematic`，放进游戏的 `schematics` 文件夹，用 Litematica 加载。
+2. 想直接试：选名字带 `_testbench`（一片）或 `_x4`（四片堆在一起）的，输入接好了拉杆，输出接了红石灯，旁边有告示牌。
+   计数器的 `_x4` 就是一个完整的 4 位二进制计数器：扳动拉杆，四盏灯从 0 数到 15。
+   什么后缀都没有的是单个模块，堆叠方式写在同目录的 `summary.json` 里（`every 4 blocks` 就是每隔 4 格放一份）。
+3. 文件名里的 `v36_t8_n5` 表示：每片占 36 格，最慢 8 gt（4 红石刻）出结果，用了 5 个元件（火把、中继器、比较器）。
+
+不开游戏也能看摆法，逐层打印：
+
+```bash
+python -m src.export show results/phase3/hex_memory/designs/hex_memory_v60_t10_n4.litematic
+```
+
+## 安装
+
+需要 Python 3.11 以上和 Rust（`cargo`）。
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+cargo build --release --manifest-path rust/redstone_search/Cargo.toml
+```
+
+## 自己跑一次
+
+```bash
+python -m src.meta_agent.orchestrator configs/benchmarks/t_flip_flop.yaml --minutes 10 --threads 4 --out runs/tff
+```
+
+- 每一轮做了什么会打印出来；最后把互不占优的方案连同证书写进 `runs/tff/designs/`。
+- 再跑同一条命令会接着上次继续。换 `--seed` 会走不同的路。
+- 任务写在 YAML 文件里：输入输出、真值表或状态机、堆叠方式、尺寸上限。照着 `configs/benchmarks/` 里的改就行。
+- 默认不需要联网，也不需要任何 API key。加 `--llm` 可以让 Claude 来决定每一步
+  （先 `pip install -e ".[llm]"`，需要自己的 `ANTHROPIC_API_KEY`，会产生费用）。不管谁做决定，检查和证明都一样严格。
+
+## 复核证明
+
+每个方案旁边有 `*.z3.cert.json` 和 `*.smt2.gz`。公式写的都是“存在一种出错的情况”，求解器回答 `unsat` 就是“不存在”。
+
+```bash
+python -m src.verifier results/phase3/hex_memory/designs/*.z3.cert.json
+```
+
+也可以把 `.smt2.gz` 解压后交给别的 SMT 求解器（例如 cvc5、Bitwuzla）。
+
+## 跑测试
+
+```bash
+python -m pytest            # 快的部分
+python -m pytest -m slow    # 慢的部分：现场从零综合电路、证明下界
+```
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `src/core` | 方块、电路、任务说明的数据格式 |
+| `src/physics` | 规则与 1 gt 模拟器；`vanilla.py` 是逐方块移植的对照实现；`adversarial.py` 生成刁钻波形 |
+| `src/lattice` | 堆叠：平移、镜像 A/B 片、互锁、隔离检查 |
+| `src/solver` | CP-SAT 模型、找网络、摆方块、压缩、理论下界 |
+| `src/verifier` | 穷举检查、Z3 证明、证书、无解原因分析 |
+| `src/meta_agent` | 自动决定下一步的循环、草图语言、方案档案 |
+| `src/export` | `.litematic` 读写、测试台、逐层打印 |
+| `rust/redstone_search` | 网络搜索和摆放的快速引擎 |
+| `configs` | 物理参数、任务文件 |
+| `results` | 成品和证书 |
+| `docs` | [方法](docs/METHOD.md)、[红石规则](docs/PHYSICS.md)、[和规范逐条对照](docs/COVERAGE.md) |
+
+## 说到做到的边界
+
+- 规则通过了 91 个在官方服务端 1.20.1、1.20.4、1.21.1、1.21.4、1.21.11 上核对过的用例。这不等于“和原版完全一致”。
+- 证明只管任务文件里写明的输入：比如触发器保证的是 4–20 gt 的脉冲，更短的不保证。
+- “最小”只有写明“已证明”的才是证明过的，其余是目前找到的最小的。
+- 来源写 `from scratch` 的方案从空盒子开始搜出来，没有人工骨架或现成布局。用过人工起点的会写明。

@@ -1,0 +1,508 @@
+{
+  "format": 1,
+  "circuit_name": "half_adder",
+  "circuit_sha256": "10464d7650671e06bab333c791d63052ce3710f797022651927f4ecfeb8ccf37",
+  "circuit": {
+    "name": "half_adder",
+    "blocks": [
+      [
+        0,
+        0,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        2,
+        "TORCH",
+        "W",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        3,
+        "TORCH",
+        "W",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        4,
+        "TORCH",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        5,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        1,
+        "REPEATER",
+        "N",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        2,
+        "TORCH",
+        "W",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        5,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        5,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        "REPEATER",
+        "S",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        3,
+        "REPEATER",
+        "N",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        5,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        2,
+        "TORCH",
+        "S",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        4,
+        "TORCH",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ]
+    ],
+    "metadata": {
+      "inputs": [
+        {
+          "name": "A",
+          "coord": [
+            1,
+            1,
+            5
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        },
+        {
+          "name": "B",
+          "coord": [
+            1,
+            2,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "S",
+          "coord": [
+            0,
+            3,
+            5
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        },
+        {
+          "name": "C",
+          "coord": [
+            0,
+            3,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        }
+      ],
+      "box": [
+        2,
+        4,
+        6
+      ],
+      "translations": [
+        [
+          2,
+          0,
+          0
+        ]
+      ],
+      "cost": 182,
+      "volume": 48,
+      "max_rt": 3,
+      "rows": [
+        [
+          {
+            "A": 0,
+            "B": 0
+          },
+          {
+            "S": 0,
+            "C": 0
+          }
+        ],
+        [
+          {
+            "A": 0,
+            "B": 15
+          },
+          {
+            "S": 15,
+            "C": 0
+          }
+        ],
+        [
+          {
+            "A": 15,
+            "B": 0
+          },
+          {
+            "S": 15,
+            "C": 0
+          }
+        ],
+        [
+          {
+            "A": 15,
+            "B": 15
+          },
+          {
+            "S": 0,
+            "C": 15
+          }
+        ]
+      ],
+      "found_by": "CP-SAT 2x4x7 from an empty box (940 s, 1 worker), then LNS shrink to 2x4x6 and compression (about 10 min, 1 worker)",
+      "window_optimal": [
+        2,
+        4,
+        3
+      ]
+    }
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "A",
+        "coord": [
+          1,
+          1,
+          5
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      },
+      {
+        "name": "B",
+        "coord": [
+          1,
+          2,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "S",
+        "coord": [
+          0,
+          3,
+          5
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      },
+      {
+        "name": "C",
+        "coord": [
+          0,
+          3,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      }
+    ]
+  },
+  "property": "half_adder: outputs = F(inputs) within 6 gt after any input change",
+  "method": "z3/fixpoint",
+  "result": "proved",
+  "reason": "",
+  "assumptions": [
+    "game rules as in docs/PHYSICS.md, 1 gt resolution; holds for every order of same-priority ticks and every arrival moment of inputs within a gt",
+    "inputs change only after the previous change has settled"
+  ],
+  "steps": [],
+  "stats": {
+    "parts": 9,
+    "conditions": 70
+  },
+  "z3_version": "5.5.0",
+  "wall_time_s": 0.237,
+  "queries": [
+    {
+      "name": "equivalence",
+      "file": "half_adder_v48_t6_n9.z3.0.smt2.gz",
+      "sha256": "10d84f9fbf117b7b9acabb82744dfa97aa1ce8a5155ceffb3f4f0f8423a5ffec",
+      "expected": "unsat"
+    }
+  ]
+}

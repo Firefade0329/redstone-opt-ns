@@ -238,10 +238,11 @@ class _Builder:
         host = c if mode in ("weak", "strong") else back if back else offset_coord(c, _DOWN)
         for d in (_UP, *HORIZONTAL_DIRS):                          # on a block that is already there
             yield from self._maybe(self._lever(model, p.name, offset_coord(host, d), d, {}, {}, (), suffix))
-        if back and back not in model.blocks:                      # a new block behind the diode
-            for d in (_UP, *HORIZONTAL_DIRS):
-                yield from self._maybe(self._lever(model, p.name, offset_coord(back, d), d, {back: _SOLID},
-                                                   {back: "solid"}, (), suffix))
+        # a new block behind the diode, or next to or above the dust
+        for q in ([back] if back else [offset_coord(c, e) for e in (*HORIZONTAL_DIRS, _UP)] if mode == "direct" else []):
+            for d in (_UP, *HORIZONTAL_DIRS) if q not in model.blocks else ():
+                yield from self._maybe(self._lever(model, p.name, offset_coord(q, d), d, {q: _SOLID}, {q: "solid"}, (),
+                                                   suffix))
         starts = [(back, opposite_dir(b.direction))] if back else [(offset_coord(c, e), e) for e in HORIZONTAL_DIRS]
         for q, e in starts:
             if mode != "weak":

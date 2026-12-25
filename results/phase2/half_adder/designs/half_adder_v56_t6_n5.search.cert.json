@@ -1,0 +1,560 @@
+{
+  "format": 1,
+  "circuit_name": "half_adder",
+  "circuit_sha256": "53e588710e9e9d4ca617890e9e22900daaffe252c1e42989cc46477edd7951fa",
+  "circuit": {
+    "name": "half_adder",
+    "blocks": [
+      [
+        0,
+        0,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        0,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        0,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        "TORCH",
+        "W",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        5,
+        "TORCH",
+        "W",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        2,
+        "TORCH",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        4,
+        "TORCH",
+        "W",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        6,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        5,
+        "TORCH",
+        "S",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        6,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        6,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        5,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        6,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        5,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ]
+    ],
+    "metadata": {
+      "inputs": [
+        {
+          "name": "A",
+          "coord": [
+            1,
+            1,
+            6
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        },
+        {
+          "name": "B",
+          "coord": [
+            1,
+            2,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "S",
+          "coord": [
+            0,
+            3,
+            6
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        },
+        {
+          "name": "C",
+          "coord": [
+            0,
+            3,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        }
+      ],
+      "box": [
+        2,
+        4,
+        7
+      ],
+      "translations": [
+        [
+          2,
+          0,
+          0
+        ]
+      ],
+      "cost": 218,
+      "volume": 56,
+      "max_rt": 3,
+      "rows": [
+        [
+          {
+            "A": 0,
+            "B": 0
+          },
+          {
+            "S": 0,
+            "C": 0
+          }
+        ],
+        [
+          {
+            "A": 0,
+            "B": 15
+          },
+          {
+            "S": 15,
+            "C": 0
+          }
+        ],
+        [
+          {
+            "A": 15,
+            "B": 0
+          },
+          {
+            "S": 15,
+            "C": 0
+          }
+        ],
+        [
+          {
+            "A": 15,
+            "B": 15
+          },
+          {
+            "S": 0,
+            "C": 15
+          }
+        ]
+      ],
+      "found_by": "CP-SAT from an empty box (940 s, 1 worker), then LNS",
+      "window_optimal": [
+        2,
+        3,
+        3
+      ]
+    }
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "A",
+        "coord": [
+          1,
+          1,
+          6
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      },
+      {
+        "name": "B",
+        "coord": [
+          1,
+          2,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "S",
+        "coord": [
+          0,
+          3,
+          6
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      },
+      {
+        "name": "C",
+        "coord": [
+          0,
+          3,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      }
+    ]
+  },
+  "property": "half_adder: any of 4 input vectors, held >= 16 gt; outputs final 6 gt after the last input change",
+  "method": "explicit-state search (all reachable states, all update orders)",
+  "result": "proved",
+  "reason": "",
+  "assumptions": [],
+  "steps": [],
+  "stats": {
+    "states": 106,
+    "circuit_states": 54,
+    "transitions": 125,
+    "max_switch_offs_per_torch_in_61_gt": {
+      "(0, 1, 0)": 2,
+      "(0, 1, 5)": 2,
+      "(0, 2, 2)": 2,
+      "(0, 2, 4)": 2,
+      "(0, 3, 5)": 3
+    }
+  },
+  "z3_version": "",
+  "wall_time_s": 0.001,
+  "queries": []
+}

@@ -25,6 +25,8 @@ from ..verifier import write_certificate
 from .task import NO_TILING, Task
 
 METRICS = ("stack_volume", "max_latency_gt", "component_count")
+#: copies in the exported piece of a stack
+ROW = 4
 
 
 @dataclass
@@ -133,8 +135,8 @@ class ParetoArchive:
 
     def export(self, spec: CircuitSpec, directory: str | Path, timeout_s: float = 120.0,
                mc_version: str = "1.20.1") -> list[dict[str, Any]]:
-        """For every member: module and test bench as ``.litematic``, layout as JSON, and certificates (Z3 where
-        it succeeds, always the exhaustive search). Returns one summary per member."""
+        """For every member: module, test bench and a piece of the stack as ``.litematic``, layout as JSON, and
+        certificates (Z3 where it succeeds, always the exhaustive search). Returns one summary per member."""
         d, task, out = Path(directory), Task.of(spec), []
         d.mkdir(parents=True, exist_ok=True)
         for m in self.members:
@@ -151,6 +153,8 @@ class ParetoArchive:
                 row["testbench"] = True
             except TestbenchError as e:
                 row["testbench"] = f"not possible: {e}"
+            if m.tiling["kind"] != "none":
+                row["stack_file"] = _export_row(task, m, d / f"{name}_x{ROW}.litematic", mc_version)
             f.save(d / f"{name}.json", dims=m.dims, tiling=dict(m.tiling), metrics=m.metrics, provenance=m.provenance,
                    netlist=m.netlist, next_slice=m.next_slice)
             proof = task.prove(f, m.settle_gt, timeout_s)
@@ -165,6 +169,20 @@ class ParetoArchive:
             out.append(row)
         (d / "summary.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
         return out
+
+
+def _export_row(task: Task, m: Design, path: Path, mc_version: str) -> str:
+    """``ROW`` copies next to each other, with levers and lamps where they can be attached."""
+    world, ins, outs = task.row(m.found, m.dims, m.tiling, m.next_slice, ROW)
+    idle = {p.name: task.idle[p.name.rstrip("0123456789")] for p in ins}
+    how = dict(name=path.stem, description=f"{ROW} copies, {stack_text(m.tiling)}", inputs=ins, outputs=outs,
+               resting=idle, mc_version=mc_version)
+    try:
+        export_litematic(world, path, testbench=True, **how)
+        return "with levers and lamps"
+    except TestbenchError as e:
+        export_litematic(world, path, **how)
+        return f"bare modules: {e}"
 
 
 def stack_text(t: Mapping[str, Any]) -> str:

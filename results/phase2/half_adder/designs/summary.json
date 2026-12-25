@@ -1,0 +1,38 @@
+[
+ {
+  "name": "half_adder_v48_t6_n9",
+  "stack_volume": 48,
+  "max_latency_gt": 6,
+  "component_count": 9,
+  "stacking": "every 2 blocks",
+  "provenance": "CP-SAT 2x4x7 from an empty box (940 s, 1 worker), then LNS shrink to 2x4x6 and compression (about 10 min, 1 worker)",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved"
+ },
+ {
+  "name": "half_adder_v50_t6_n7",
+  "stack_volume": 50,
+  "max_latency_gt": 6,
+  "component_count": 7,
+  "stacking": "every 2 blocks",
+  "provenance": "CP-SAT from an empty box (154 s, 1 worker), then LNS",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved"
+ },
+ {
+  "name": "half_adder_v56_t6_n5",
+  "stack_volume": 56,
+  "max_latency_gt": 6,
+  "component_count": 5,
+  "stacking": "every 2 blocks",
+  "provenance": "CP-SAT from an empty box (940 s, 1 worker), then LNS",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved"
+ }
+]

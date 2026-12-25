@@ -1,7 +1,7 @@
 [
  {
-  "name": "analog_updown_integrator_v100_t4_n4",
-  "stack_volume": 100,
+  "name": "analog_updown_integrator_v60_t4_n4",
+  "stack_volume": 60,
   "max_latency_gt": 4,
   "component_count": 4,
   "stacking": "free-standing",

@@ -11,7 +11,7 @@ from src.core.spec import CircuitSpec
 from src.core.types import TIMED
 from src.meta_agent.task import Task, TruthTask
 from src.physics.rules import placement_problems
-from src.physics.simulator import StaticRedstoneSimulator, tile
+from src.physics.simulator import StaticRedstoneSimulator
 from src.solver.anneal import Found
 
 T = BlockType
@@ -146,15 +146,10 @@ def drive(circuit, ins, outs, start, waves, tie):
         yield {p.name: w.get(p.coord).value() for p in outs}
 
 
-def shifted(ports, k, step):
-    return [p.model_copy(update={"name": f"{p.name}{k}", "coord": tuple(a + k * b for a, b in zip(p.coord, step))})
-            for p in ports]
-
-
 @pytest.mark.parametrize("tie", [None, 1, 2])
 @pytest.mark.parametrize("path", DESIGNS, ids=lambda p: p.stem)
 def test_published_designs(path, tie):
-    """Every design in ``results`` does its task in the measured model as well: three copies side by side, each with
+    """Every design in ``results`` does its task in the measured model as well: four copies of its stack, each with
     its own inputs, or for linked slices a three-bit counter or adder."""
     f = Found.load(path)
     task = Task.of(CircuitSpec.from_yaml(ROOT / "configs/benchmarks" / f"{f.circuit.name}.yaml"))
@@ -164,14 +159,13 @@ def test_published_designs(path, tie):
         assert not linked_mismatches(task, f, step, tie)
         return
     if tiling["kind"] == "none":
-        world, step, n = f.circuit, (0, 0, 0), 1
+        n = 1
+        world, ins, outs = f.circuit, *([p.model_copy(update={"name": f"{p.name}0"}) for p in ports]
+                                        for ports in (f.inputs, f.outputs))
     else:
-        assert tiling["kind"] == "shift"
-        step, n = (tiling["pitch"], tiling.get("dy", 0), tiling.get("dz", 0)), 3
-        world = tile(f.circuit, {str(k): tuple(k * a for a in step) for k in range(n)})
+        n = 4
+        world, ins, outs = task.row(f, tuple(f.circuit.metadata["dims"]), tiling, n=n)
     runs = [task.runs(seed=k)[0] for k in range(n)]
-    ins = [p for k in range(n) for p in shifted(f.inputs, k, step)]
-    outs = [p for k in range(n) for p in shifted(f.outputs, k, step)]
     start = {f"{p}{k}": v for k, r in enumerate(runs) for p, v in r.init.items()}
     lines, checks = [], {}
     for k, r in enumerate(runs):

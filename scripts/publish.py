@@ -45,6 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for entry in files:
         path, _, how = entry.partition(":")
         f, dims, tiling, found_by = load(path)
+        f.circuit.name = spec.name
         v = task.verify(f, dims, tiling)
         if not v.ok:
             print(f"{path}: refuted, {v.reason}")

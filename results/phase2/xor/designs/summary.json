@@ -1,0 +1,14 @@
+[
+ {
+  "name": "xor_v32_t4_n6",
+  "stack_volume": 32,
+  "max_latency_gt": 4,
+  "component_count": 6,
+  "stacking": "every 2 blocks",
+  "provenance": "CP-SAT from an empty box",
+  "testbench": true,
+  "stack_file": "bare modules: xor_x4: no free spot for a lever on port 'A0' at (1, 1, 1) that leaves the module unchanged; export without testbench or move the port to the edge",
+  "z3": "proved",
+  "search": "proved"
+ }
+]
