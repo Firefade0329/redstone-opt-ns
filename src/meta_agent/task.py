@@ -17,12 +17,13 @@ from __future__ import annotations
 import random
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import product
 from math import prod
 from typing import Any
 
 from ..core.circuit import Circuit
 from ..core.spec import CircuitSpec, PortSpec
-from ..core.types import TIMED, Coord
+from ..core.types import TIMED, BlockType, Coord
 from ..lattice.quotient import ABPair, Lattice, isolation_check
 from ..lattice.symmetry import Transform
 from ..physics.rules import placement_problems
@@ -101,6 +102,8 @@ class Task:
     def of(spec: CircuitSpec) -> "Task":
         if len(spec.lattice.basis) > 1 or len(spec.lattice.carry_links) > 1:
             raise ValueError("the search supports stacking along one axis with at most one carry link")
+        if any(b[0] <= 0 for b in spec.lattice.basis):
+            raise ValueError("stacks grow along x; turn the module so that its basis reads [pitch, 0, 0]")
         if spec.fsm is None:
             return TruthTask(spec)
         tr = spec.fsm.transitions
@@ -366,13 +369,17 @@ class Task:
     def check_stack(self, f: Found, step: Coord) -> str:
         raise ValueError("this kind of task does not support carry links")
 
+    def stack_does(self, f: Found, step: Coord) -> str:
+        """What a stack does that the task leaves open, for the summary."""
+        return ""
+
 
 # ------------------------------------------------------------------------------------------------
 class TruthTask(Task):
     def setup(self) -> None:
         self.rows = [(tuple(r.inputs[n] for n in self.ins), dict(r.outputs)) for r in self.spec.truth_table]
         self.table = dict(self.rows)
-        self.settle = max((r.max_settle_gt or self.spec.max_ticks) for r in self.spec.truth_table)
+        self.settle = min((r.max_settle_gt or self.spec.max_ticks) for r in self.spec.truth_table)   # strictest row
         self.analog_out = "level" in self.modes.values()
         #: input vectors that are not in the table never occur (e.g. two rails that are always opposite)
         self.partial = len(self.rows) < prod(len({x[i] for x, _ in self.rows}) for i in range(len(self.ins)))
@@ -423,7 +430,8 @@ class TruthTask(Task):
                 f"without comparators at least {min_torches(cases, limit=5, time_limit=2)} torches"]
 
     def check_stack(self, f: Found, step: Coord) -> str:
-        """Two linked slices over all inputs and update orders, then random inputs on four slices."""
+        """Two linked slices over all inputs and update orders, random inputs on four slices, and the strength of the
+        carry in a chain of any length. Very long chains can still wear out a torch, see docs/COVERAGE.md."""
         cout, cin = self.link
 
         def ripple(x: Mapping[str, int], n: int) -> dict[str, int]:
@@ -440,8 +448,10 @@ class TruthTask(Task):
                            for k, v in ripple(dict(zip(names, x)), 2).items()}
         env = explicit.function_env(names, [(0, 15)] * len(names), want, 2 * self.settle)
         r = explicit.check(world, ins, outs, env, max_states=MAX_STATES)
-        if r.status == "refuted":
-            return f"2 slices: {r.reason}"
+        if not r.ok:
+            return f"2 slices: {r.reason or r.status}"
+        if fades := self._carry_fades(world, ins, outs, step, ripple):
+            return fades
         world, ins, outs = self.stack(f, step, 4)
         rng = random.Random(1)
         sim = StaticRedstoneSimulator(world, ins, outs, order="random", seed=1)
@@ -453,6 +463,32 @@ class TruthTask(Task):
             for k, v in ripple(x, 4).items():
                 if (got[k] > 0) != (v > 0):
                     return f"4 slices: {k} is {got[k]} for {x}"
+            if sim.state.burned:
+                return f"4 slices: a torch burns out for {x}"
+        return ""
+
+    def _carry_fades(self, two: Circuit, ins: Sequence[PortSpec], outs: Sequence[PortSpec], step: Coord,
+                     ripple: Callable[[Mapping[str, int], int], dict[str, int]]) -> str:
+        """Every strength that the carry can have after any number of slices has to work as well as a fresh one."""
+        cin = next(p for p in ins if p.name == f"{self.link[1]}0")
+        inlet = tuple(a + b for a, b in zip(cin.coord, step))
+        if two.get(inlet).block_type is not BlockType.DUST:
+            return "the linked input is not on dust"
+        sim = StaticRedstoneSimulator(two, [p.model_copy(update={"domain": "analog_15"}) if p is cin else p for p in ins],
+                                      [*outs, PortSpec(name="inlet", coord=inlet, domain="analog_15")])
+        others, seen, todo = [p.name for p in ins if p is not cin], {15}, [15]
+        while todo:
+            level = todo.pop()
+            for x in product((0, 15), repeat=len(others)):
+                vec = {**dict(zip(others, x)), cin.name: level}
+                sim.reset(vec)
+                sim.settle(vec)
+                got, want = sim.outputs(), ripple({**vec, cin.name: 15}, 2)
+                if wrong := [k for k, v in want.items() if (got[k] > 0) != (v > 0)]:
+                    return f"a carry of strength {level} is too weak: {wrong[0]} is {got[wrong[0]]} for {vec}"
+                if want[f"{self.link[0]}0"] and got["inlet"] not in seen:
+                    seen.add(got["inlet"])
+                    todo.append(got["inlet"])
         return ""
 
 
@@ -501,17 +537,19 @@ class PulseTask(Task):
         self.want = [dict(fsm.outputs[s]) for s in self.states]
         self.edges: dict[tuple[int, int], tuple[int, int, int, int]] = {}
         self.widths: list[int] = []
-        gap = 0
         for t in fsm.transitions:
             if len(t.input_waveforms) != 1:
                 raise ValueError("a pulse machine needs exactly one pulse per transition")
             w = t.input_waveforms[0]
             for s in ([t.from_state] if t.from_state != "*" else self.states):
-                self.edges[self.states.index(s), self.ins.index(w.port)] = (
-                    self.states.index(t.to_state), min(w.pulse_widths_gt), max(w.pulse_widths_gt), w.high_value)
+                key, to = (self.states.index(s), self.ins.index(w.port)), self.states.index(t.to_state)
+                old = self.edges.get(key, (to, w.pulse_widths_gt[0], 0, w.high_value))
+                if (old[0], old[3]) != (to, w.high_value):
+                    raise ValueError(f"two transitions leave {s} on {w.port}; pulses cannot be told apart by length")
+                self.edges[key] = (to, min(old[1], *w.pulse_widths_gt), max(old[2], *w.pulse_widths_gt), w.high_value)
             self.widths = sorted({*self.widths, *w.pulse_widths_gt})
-            gap = max(gap, w.max_settle_gt)
-        self.settle, self.shortest = gap, self.widths[0]
+        self.settle = min(w.max_settle_gt for t in fsm.transitions for w in t.input_waveforms)       # the strictest
+        self.shortest = self.widths[0]
         if self.link and len(self.states) != 2:
             raise ValueError("carry links between pulse machines need two-state (toggling) slices")
 
@@ -567,6 +605,17 @@ class PulseTask(Task):
                 for s in range(2 ** n)]
         lo, hi = min(e[1] for e in self.edges.values()), max(e[2] for e in self.edges.values())
         level = next(iter(self.edges.values()))[3]
+        clk = next(p for p in ins if p.name == f"{self.link[1]}0").coord
+        at = [tuple(a + k * b for a, b in zip(clk, step)) for k in (1, 2)]
+        if any(world.get(v).block_type is not BlockType.DUST for v in at):
+            return "the linked input is not on dust"
+        sim = StaticRedstoneSimulator(world, ins, [PortSpec(name=str(v), coord=v, domain="analog_15") for v in at])
+        most = [0, 0]
+        for x in ([0] * n * self.settle + [level] * lo) * 4 + [0]:
+            sim.step({world_in[0]: x})
+            most = [max(a, b) for a, b in zip(most, sim.outputs().values())]
+        if most[1] < most[0]:                              # a chain that does not fade here never does
+            return f"the signal fades along the stack: {most[0]}, then {most[1]}"
         why = ""
         for count in (1, -1):
             edges = {(s, 0): ((s + count) % 2 ** n, lo, hi, level) for s in range(2 ** n)}
@@ -576,6 +625,17 @@ class PulseTask(Task):
                 return ""
             why = r.reason or r.status
         return why
+
+
+    def stack_does(self, f: Found, step: Coord) -> str:
+        world, ins, outs = self.stack(f, step, 3)
+        sim = StaticRedstoneSimulator(world, ins, outs)
+        sim.settle({ins[0].name: 0})
+        number = lambda: sum((v > 0) << int(k[-1]) for k, v in sim.outputs().items())  # noqa: E731
+        first = number()
+        for x in [15] * self.shortest + [0] * 3 * self.settle:
+            sim.step({ins[0].name: x})
+        return "counts up" if (number() - first) % 8 == 1 else "counts down"
 
 
 # ------------------------------------------------------------------------------------------------
@@ -594,7 +654,11 @@ class LatchTask(Task):
         for t in tr:
             if self.spec.fsm.outputs[t.to_state][self.out] != t.static_inputs[self.data]:
                 raise ValueError("a latch must show the level it was given")
-        self.widths, self.settle = sorted(w.pulse_widths_gt), w.max_settle_gt
+        pulses = [t.input_waveforms[0] for t in tr]
+        if any((p.port, p.high_value, p.low_value) != (w.port, w.high_value, w.low_value) for p in pulses):
+            raise ValueError("a latch has one enable input")
+        self.widths = sorted({x for p in pulses for x in p.pulse_widths_gt})
+        self.settle = min(p.max_settle_gt for p in pulses)                                      # the strictest
         self.shortest, self.analog_out = self.widths[0], self.modes[self.out] == "level"
 
     def resting(self, x):
@@ -656,7 +720,8 @@ class IntegratorTask(Task):
         periods = {x / k for v in (up, down) for k, w in v for x in w.pulse_widths_gt}
         if len(periods) != 1 or not next(iter(periods)).is_integer():
             raise ValueError("every pulse of an integrator must last k times the same period")
-        self.step, self.settle = int(next(iter(periods))), up[0][1].max_settle_gt
+        self.step = int(next(iter(periods)))
+        self.settle = min(w.max_settle_gt for t in self.spec.fsm.transitions for w in t.input_waveforms)
         self.shortest, self.analog_out = self.step, True
         self.reset = [({self.up: 0, self.down: 15}, 25 * self.step)]
 

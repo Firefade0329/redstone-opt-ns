@@ -8,6 +8,7 @@
   "provenance": "from scratch",
   "testbench": true,
   "stack_file": "with levers and lamps",
+  "stack_does": "counts up",
   "z3": "proved",
   "search": "proved"
  },
@@ -20,6 +21,7 @@
   "provenance": "from scratch",
   "testbench": true,
   "stack_file": "with levers and lamps",
+  "stack_does": "counts down",
   "z3": "proved",
   "search": "proved"
  }

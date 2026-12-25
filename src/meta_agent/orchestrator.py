@@ -160,8 +160,9 @@ class Impossible:
         if "LATTICE_ISOLATION" in self.rules and dict(tiling) != dict(self.tiling):
             return False
         sizes = [b <= a for a, b in zip(self.box, box)]
-        if "PORT_FIXED" in self.rules:                     # ports sit on the sides of the box
-            return sizes[1] and (box[0], box[2]) == (self.box[0], self.box[2])
+        if "PORT_FIXED" in self.rules:                     # ports sit on the sides of the box, or on its top
+            top = box[1] == self.box[1] or sizes[1] and not self.tiling.get("dz")
+            return top and (box[0], box[2]) == (self.box[0], self.box[2])
         return all(sizes) and (box[0] == self.box[0] or not self.tiling["kind"].startswith("mirror"))
 
 
@@ -747,6 +748,7 @@ class Orchestrator:
         for q in (*ins, *outs) if sk else ():
             q.cells = sk.port_cells(q.name, box, isinstance(q, InPort)) or q.cells
         fixed = {c: [b] for c, b in sk.fixed.items()} if sk else None
+        bound = bool(sk and (sk.fixed or sk.ports))        # then "does not fit" only holds for this sketch
         count: Counter[str] = Counter()
         with multiprocessing.get_context("fork").Pool(self.threads) as pool:
             nets = self._sound(pool, listed, int(self.threads * p.seconds / self.FIT_SECONDS), end - p.seconds / 2, rec)
@@ -762,7 +764,8 @@ class Orchestrator:
                     continue
                 count[r.status] += 1
                 if r.status == "INFEASIBLE":
-                    k.fits[name] = NO_FIT
+                    if not bound:
+                        k.fits[name] = NO_FIT
                     continue
                 k.fits[name] = max(k.fits.get(name, 0.0), r.stats.get("wall_s", 0.0))
                 if r.found is None:

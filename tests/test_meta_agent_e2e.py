@@ -474,6 +474,48 @@ def test_failed_step_does_not_end_the_run(tmp_path):
     assert "no known network" in o.step(orc.Proposal("place", box=(4, 4, 6)))["text"]
 
 
+def test_task_files_keep_all_their_limits():
+    """Several transitions for one pulse count together, the strictest time limit holds, and odd stacks are refused."""
+    raw = spec("t_flip_flop").model_dump()
+    split = [{**t, "input_waveforms": [{**t["input_waveforms"][0], "pulse_widths_gt": w, "max_settle_gt": s}]}
+             for t in raw["fsm"]["transitions"] for w, s in (([4, 6], 12), ([10, 20], 16))]
+    task = Task.of(CircuitSpec.model_validate({**raw, "fsm": {**raw["fsm"], "transitions": split}}))
+    assert {e[1:3] for e in task.edges.values()} == {(4, 20)} and task.settle == 12
+    split[1]["to_state"] = split[1]["from_state"]
+    with pytest.raises(ValueError, match="cannot be told apart"):
+        Task.of(CircuitSpec.model_validate({**raw, "fsm": {**raw["fsm"], "transitions": split}}))
+    rows = spec("xor").model_dump()
+    rows["truth_table"][0]["max_settle_gt"] = 6
+    assert Task.of(CircuitSpec.model_validate(rows)).settle == 6
+    with pytest.raises(ValueError, match="along x"):
+        Task.of(CircuitSpec.model_validate({**raw, "lattice": {**raw["lattice"], "basis": [[0, 0, 3]]}}))
+
+
+def test_stack_files_of_ports_whose_names_end_in_a_digit(tmp_path):
+    path = ROOT / "results/phase2/xor/designs/xor_v32_t4_n6.json"
+    raw, f = spec("xor").model_dump(), Found.load(path)
+    names = dict(zip((p["name"] for p in raw["ports"]["inputs"]), ("A0", "A1")))
+    for p in raw["ports"]["inputs"]:
+        p["name"] = names[p["name"]]
+    for row in raw["truth_table"]:
+        row["inputs"] = {names[k]: v for k, v in row["inputs"].items()}
+    f.inputs = [p.model_copy(update={"name": names[p.name]}) for p in f.inputs]
+    s, m = CircuitSpec.model_validate(raw), f.circuit.metadata
+    archive = ParetoArchive()
+    archive.members.append(Design(f, tuple(m["dims"]), m["tiling"], m["metrics"], "test", 8))
+    row, = archive.export(s, tmp_path)
+    assert row["z3"] == row["search"] == "proved"
+
+
+def test_ripple_counters_say_which_way_they_count():
+    task = Task.of(spec("ripple_counter_slice"))
+    does = {}
+    for name in ("v36_t8_n5", "v48_t4_n5"):
+        f = Found.load(ROOT / f"results/phase4/ripple_counter_slice/designs/ripple_counter_slice_{name}.json")
+        does[name] = task.stack_does(f, tuple(f.circuit.metadata["next_slice"]))
+    assert does == {"v36_t8_n5": "counts up", "v48_t4_n5": "counts down"}
+
+
 def test_grown_layout_is_tightened(tmp_path):
     """From scattered parts in a roomy box to a complete layout, and from there plane by plane to a small one."""
     o = orc.Orchestrator(spec("t_flip_flop"), tmp_path, threads=2, log=lambda line: None)

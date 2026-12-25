@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from test_simulator_fuzz import random_circuit
 
-from src.core import BlockState, BlockType, PortSpec
+from src.core import BlockState, BlockType, Circuit, PortSpec, block
 from src.core.spec import CircuitSpec
 from src.core.types import DIODES, TIMED, Direction, left_dir, offset_coord, right_dir
 from src.meta_agent.dsl import network_of
@@ -228,6 +228,45 @@ def test_networks_of_published_designs_are_placed_again(name):
     status = {embed(net, small, *ports(small, tiling), tiling, link=task.link, exact=exact, engine=e,
                     time_limit=60).status for e in ("labels", "worlds")}
     assert status == {"INFEASIBLE"}
+
+
+def or_slice(blocks: dict, out: tuple, pitch: int, at: dict) -> tuple[Task, Found]:
+    """A chain in which every slice passes the carry on, or starts one itself at its other inputs."""
+    rows = [{"inputs": dict(zip(at, x)), "outputs": {"CO": max(x)}, "max_settle_gt": 8}
+            for x in product((0, 15), repeat=len(at))]
+    name = "or_slice"
+    task = Task.of(CircuitSpec.model_validate({
+        "name": name, "mode": "combinational", "truth_table": rows,
+        "lattice": {"type": "lattice_1d", "basis": [[pitch, 0, 0]], "carry_links": [{"from": "CO", "to": "CI"}]},
+        "ports": {"inputs": [{"name": k, "coord": v} for k, v in at.items()],
+                  "outputs": [{"name": "CO", "coord": list(out)}]}}))
+    return task, Found(Circuit(name=name, blocks=blocks), [PortSpec(name=k, coord=tuple(v)) for k, v in at.items()],
+                       [PortSpec(name="CO", coord=out)])
+
+
+def test_a_part_may_drive_an_inlet_that_carries_other_signals_too():
+    """The compact engine used to call this impossible: nothing flows back from the inlet into a repeater."""
+    solid, dust = block("SOLID"), block("DUST")
+    task, f = or_slice({(0, 0, 0): solid, (1, 0, 0): solid, (0, 0, 1): solid, (0, 1, 0): dust, (0, 1, 1): dust,
+                        (1, 1, 0): block("REPEATER", "E")}, (1, 1, 0), 2, {"CI": [0, 1, 0], "B": [0, 1, 1]})
+    box, tiling = (2, 2, 2), {"kind": "shift", "pitch": 2, "dy": 0, "dz": 0}
+    v = task.verify(f, box, tiling)
+    assert v.ok, v.reason
+    net = network_of(f.circuit, f.inputs, f.outputs)
+    found = {e: embed(net, box, task.in_ports(box, tiling), task.out_ports(box, tiling), tiling, link=task.link,
+                      engine=e, time_limit=30) for e in ("worlds", "labels")}
+    assert {r.status for r in found.values()} == {"FEASIBLE"}
+    v = task.verify(found["labels"].found, box, tiling)
+    assert v.ok, v.reason
+
+
+def test_a_carry_that_loses_strength_in_every_slice_is_refused():
+    """Two or four slices look fine, the sixteenth would be dead."""
+    solid, dust = block("SOLID"), block("DUST")
+    task, f = or_slice({**{(x, 0, 0): solid for x in range(3)}, (0, 1, 0): dust, (1, 1, 0): block("COMP_CMP", "E"),
+                        (2, 1, 0): dust}, (2, 1, 0), 3, {"CI": [0, 1, 0]})
+    v = task.verify(f, (3, 2, 1), {"kind": "shift", "pitch": 3, "dy": 0, "dz": 0})
+    assert not v.ok and "too weak" in v.reason
 
 
 def test_missing_connections_are_counted_when_a_layout_is_partial():

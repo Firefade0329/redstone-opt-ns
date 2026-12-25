@@ -13,8 +13,10 @@ Dust runs are at most ``max_run`` steps; levels are not modelled otherwise, so t
 work with any wire length, or as a proposal that is simulated afterwards. With ``exact=True`` the losses at
 comparator pins are fixed to the netlist's values or its ``slack`` ranges, and ``orders`` can relate them.
 
-``INFEASIBLE`` is a proof for the netlist, box and blocks, under two more conditions: every part stands on (and
-hangs at) blocks of its own copy, and reads blocks of its own copy only.
+``INFEASIBLE`` is a proof for the netlist, box and blocks, under these conditions: every part stands on (and
+hangs at) blocks of its own copy, and reads blocks of its own copy only; inputs arrive on dust; outputs are taken
+from dust, a torch, or a repeater or comparator that faces outwards; a linked output that joins several parts reaches
+the next copy as one wire, or every one of its parts drives the inlet directly.
 """
 from __future__ import annotations
 
@@ -309,21 +311,25 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
             b.add(no(carries[v]), dust[v])
             for s in sources:
                 b.add(no(carries[v]), has[v, s] if s in linked_out else no(has[v, s]))
-        for v, a in entry[linked_in].items():
+        # dust that meets the dust of the next copy gives it whatever it carries itself, so it may carry nothing else
+        alone = {v: b.var(f"alone{v}") for v in entry[linked_in]}
+        for v, x in alone.items():
             for s in sources:
                 if s != linked_in:
-                    b.add(no(a), no(has[v, s]))
-    joints: dict[Coord, list[Any]] = defaultdict(list)          # what a neighbour feeds into the linked port
+                    b.add(no(x), no(has[v, s]))
+    # what a neighbour feeds into the linked port: all of the linked output by dust, or one of its parts directly
+    joints: dict[Coord, list[Any]] = defaultdict(list)
+    drives: dict[tuple[Coord, int], list[Any]] = defaultdict(list)
 
     def driven_from_outside(v: Coord, r: int, a: Any, s: int) -> None:
         """Part ``s`` of copy ``r`` drives the dust at ``v`` whenever ``a`` holds."""
         port = entry[linked_in].get(v, False) if link else False
-        if port is False or abs(r) > 1 or linked_out != {s}:
+        if port is False or abs(r) > 1 or s not in linked_out:
             b.add(no(dust[v]), no(a))
             return
         b.add(no(dust[v]), no(a), port)
         b.add(no(dust[v]), no(a), forward if r < 0 else no(forward))
-        joints[v].append(b.every(f"joint{v}{s}{r}", [a, port]))
+        drives[v, s].append(b.every(f"joint{v}{s}{r}", [a, port]))
 
     feeds: list[tuple[Coord, Coord, Any]] = []
     for v in cells:
@@ -387,15 +393,18 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                 else:
                     # the linked output of one copy meets the linked input of the next, seen from either side
                     port_v, port_u = (entry[linked_in].get(x, False) for x in (v, q[0]))
-                    into = b.every(f"into{u}>{v}", [f, port_v, carries[q[0]], forward if q[1] < 0 else no(forward)])
-                    back = b.every(f"back{u}>{v}", [f, port_u, carries[v], forward if q[1] > 0 else no(forward)])
+                    into = b.every(f"into{u}>{v}", [f, port_v, alone.get(v, False), carries[q[0]],
+                                                    forward if q[1] < 0 else no(forward)])
+                    back = b.every(f"back{u}>{v}", [f, port_u, alone.get(q[0], False), carries[v],
+                                                    forward if q[1] > 0 else no(forward)])
                     b.add(no(f), into, back)
                     joints[v].append(into)
         for s in sources:
             b.add(no(has[v, s]), no(dust[v]), *backing[s])
     if link:
         for v, a in entry[linked_in].items():
-            b.add(no(a), *joints[v], lacking("link", linked_in))
+            for s in linked_out:
+                b.add(no(a), *joints[v], *drives[v, s], lacking("link", linked_in))
 
     # -- power in solid blocks ------------------------------------------------------------------------------
     is_part = [{v: b.some(f"any{i}{v}", [put[i].get((v, d), False) for d in HORIZONTAL_DIRS])

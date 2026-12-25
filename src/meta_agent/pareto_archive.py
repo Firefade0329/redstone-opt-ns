@@ -155,6 +155,8 @@ class ParetoArchive:
                 row["testbench"] = f"not possible: {e}"
             if m.tiling["kind"] != "none":
                 row["stack_file"] = _export_row(task, m, d / f"{name}_x{ROW}.litematic", mc_version)
+                if task.link and m.next_slice and (does := task.stack_does(f, m.next_slice)):
+                    row["stack_does"] = does
             f.save(d / f"{name}.json", dims=m.dims, tiling=dict(m.tiling), metrics=m.metrics, provenance=m.provenance,
                    netlist=m.netlist, next_slice=m.next_slice)
             proof = task.prove(f, m.settle_gt, timeout_s)
@@ -174,7 +176,8 @@ class ParetoArchive:
 def _export_row(task: Task, m: Design, path: Path, mc_version: str) -> str:
     """``ROW`` copies next to each other, with levers and lamps where they can be attached."""
     world, ins, outs = task.row(m.found, m.dims, m.tiling, m.next_slice, ROW)
-    idle = {p.name: task.idle[p.name.rstrip("0123456789")] for p in ins}
+    level = {f"{n}{k}": v for n, v in task.idle.items() for k in range(ROW)}
+    idle = {p.name: level[p.name] for p in ins}
     how = dict(name=path.stem, description=f"{ROW} copies, {stack_text(m.tiling)}", inputs=ins, outputs=outs,
                resting=idle, mc_version=mc_version)
     shown = [(outs, "with levers and lamps")]
