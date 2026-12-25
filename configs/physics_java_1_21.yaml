@@ -1,0 +1,23 @@
+# Static-redstone physics for Minecraft Java 1.20 - 1.21 (no pistons / observers / entities).
+# Every deviation from the original engineering spec is listed in docs/PHYSICS.md.
+name: java_1_21
+
+# isRedstoneConductor() == true: can be weakly/strongly powered, cuts diagonal dust,
+# lets a signal step DOWN from dust standing on it.
+conductors: [SOLID, TARGET]
+
+# What each part may stand on / hang from.
+dust_support:  [SOLID, GLASS, SLAB_TOP, TARGET, RS_BLOCK]
+diode_support: [SOLID, GLASS, SLAB_TOP, TARGET, RS_BLOCK]
+# The game also accepts GLASS here (gives an always-lit torch); kept out as in the spec.
+torch_support: [SOLID, TARGET]
+
+
+torch_delay_gt: 2
+comparator_delay_gt: 2
+repeater_delay_gt_per_step: 2
+
+# A torch burns out when the N-th turn-OFF lands inside the window.
+torch_burnout_window_gt: 60
+torch_burnout_max_offs: 8
+torch_burnout_retry_gt: 160
