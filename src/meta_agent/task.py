@@ -30,7 +30,7 @@ from ..physics.rules import placement_problems
 from ..physics.simulator import StaticRedstoneSimulator, tile
 from ..solver.anneal import Found, InPort, OutPort, Run, Segment
 from ..solver.place_route import Netlist
-from ..verifier import explicit, prove_combinational, prove_integrator, prove_latch, prove_pulse_machine
+from ..verifier import RippleChain, explicit, prove_combinational, prove_integrator, prove_latch, prove_pulse_machine
 from ..verifier.explicit import CheckResult, Environment, Move, TraceStep
 from ..verifier.z3_closure import PulseEdge
 from ..verifier.z3_equiv import ProofResult, listed
@@ -431,7 +431,7 @@ class TruthTask(Task):
 
     def check_stack(self, f: Found, step: Coord) -> str:
         """Two linked slices over all inputs and update orders, random inputs on four slices, and the strength of the
-        carry in a chain of any length. Very long chains can still wear out a torch, see docs/COVERAGE.md."""
+        carry in a chain of any length. How many slices are safe from torch burn-out is a matter for ``stack_does``."""
         cout, cin = self.link
 
         def ripple(x: Mapping[str, int], n: int) -> dict[str, int]:
@@ -466,6 +466,10 @@ class TruthTask(Task):
             if sim.state.burned:
                 return f"4 slices: a torch burns out for {x}"
         return ""
+
+    def stack_does(self, f: Found, step: Coord) -> str:
+        r = RippleChain(f.circuit, f.inputs, f.outputs, self.link, step, self.settle).limit()
+        return f"up to {r.safe} slices cannot burn out a torch, whatever the inputs and the update order (proved)"
 
     def _carry_fades(self, two: Circuit, ins: Sequence[PortSpec], outs: Sequence[PortSpec], step: Coord,
                      ripple: Callable[[Mapping[str, int], int], dict[str, int]]) -> str:

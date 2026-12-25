@@ -9,7 +9,8 @@
   "testbench": true,
   "stack_file": "with levers and lamps, none between the copies",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "stack_does": "up to 7 slices cannot burn out a torch, whatever the inputs and the update order (proved)"
  },
  {
   "name": "full_adder_slice_v150_t10_n6",
@@ -21,6 +22,7 @@
   "testbench": true,
   "stack_file": "with levers and lamps",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "stack_does": "up to 4 slices cannot burn out a torch, whatever the inputs and the update order (proved)"
  }
 ]
