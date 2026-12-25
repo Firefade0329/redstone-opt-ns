@@ -38,9 +38,9 @@ from typing import Any, Protocol
 
 from ..core.spec import CircuitSpec, UnsatDiagnosticReport
 from ..core.types import TIMED, BlockType, Coord
-from ..solver.anneal import PALETTE_ALL, AnnealJob, Found, InPort, Run, Segment, _raw, drop_layer, shrink
+from ..solver.anneal import Found, InPort, Run, Segment, _raw
 from ..solver.cpsat_fsm import diagnose_fsm, problem_from_spec
-from ..solver.cpsat_layout import EmbedResult, embed
+from ..solver.cpsat_layout import EmbedResult, LayoutCompressor, embed
 from ..solver.cpsat_lattice import Tiling, ab_pair, periodic, single
 from ..solver.cpsat_physics import PALETTE_BASIC, Builder, Encoder, Problem, Structure, post_problem
 from ..solver.cutting_planes import solve_with_cuts
@@ -283,8 +283,8 @@ class OfflineArchitect:
     def follow_up(self, v: View) -> Proposal | None:
         worked = {(r["action"], r["key"]) for r in v.records if r["key"]}
         for i, d in enumerate(v.archive):
-            if ("squeeze", d.key) not in worked and "fit" not in d.notes.get("steps", ()):
-                return Proposal("squeeze", "move blocks out of the outer layers", 3 * self.unit, design=i)
+            if ("squeeze", d.key) not in worked and d.netlist and d.notes.get("steps", ["-"])[-1] != "squeeze":
+                return Proposal("squeeze", "take planes of blocks out", 5 * self.unit, design=i)
             if isinstance(v.task, TruthTask) and not v.task.link and ("compress", d.key) not in worked:
                 return Proposal("compress", "re-solve small windows exactly", 2 * self.unit, design=i)
         return None
@@ -325,12 +325,11 @@ class OfflineArchitect:
                          and not r["archived"] for r in v.records)
             limit = best.metrics["stack_volume"] if best else 10 ** 6
             size = median(len(k.net.parts) for k in nets)
-            aim = .85 * limit if best else min(size * self.ROOMY * 1.1 ** misses, 400)
-            some = [(box, t) for box, t in geometries(v.task) if volume(box, t) < limit
-                    and not any(x.covers(box, t, cap) for x in v.impossible)
-                    and any(k.may_fit(box, t, bool(v.task.link)) for k in nets)]
-            if not some:
-                continue
+
+            def boxes(least: float, most: float) -> list[tuple[Coord, dict[str, Any]]]:
+                return [(box, t) for box, t in geometries(v.task) if least <= volume(box, t) < most
+                        and not any(x.covers(box, t, cap) for x in v.impossible)
+                        and any(k.may_fit(box, t, bool(v.task.link)) for k in nets)]
 
             def rank(g: tuple[Coord, dict[str, Any]]) -> tuple[float, Coord]:
                 """Volume near the aim, compact, near the wanted period, not tried too often."""
@@ -339,23 +338,34 @@ class OfflineArchitect:
                 return (abs(volume(*g) - aim) / aim + .06 * (abs(y - 4) + abs(z - 5) + off)
                         + .35 * (tried[_case("place", *g, goal)] + tried[_case("fit", *g, goal)]), g[0])
 
-            how: dict[str, Any] = dict(max_latency_gt=cap, parts=parts,
-                                       why=f"aim below volume {limit}" if best else "first layout for this goal")
+            aim = .85 * limit if best else min(size * self.ROOMY * 1.1 ** misses, 400)
+            below = boxes(0, limit)
+            how: dict[str, Any] = dict(max_latency_gt=cap, parts=parts, why=f"aim below volume {limit}" if best
+                                       else "first layout for this goal")
             if spec.fsm is None and not v.task.link and len(v.task.ins) <= 3 and spent["exact"] < spent["place"] / 2:
                 # small truth tables: a third of the time goes to complete searches, where those are affordable
-                small = [(b, t) for b, t in some if b[0] * b[1] * b[2] <= EXACT_LIMIT
+                small = [(b, t) for b, t in below if b[0] * b[1] * b[2] <= EXACT_LIMIT
                          and not tried[_case("exact", b, t, goal)]]
                 if small:
                     aim = min(aim, .8 * EXACT_LIMIT)
                     box, t = min(small, key=rank)
                     return Proposal("exact", seconds=max(30.0, 3 * self.unit), box=box, tiling=t, **how)
+            # Annealing alternates between boxes below the limit and roomy ones, whose layouts are squeezed afterwards.
+            # Half of the time goes to exact placement, which is hopeless for large cases.
+            ways = [("place", aim, below)]
+            if best:
+                ways.insert(misses % 2, ("place", 1.6 * limit, boxes(limit, 2 * limit)))
+            if size <= self.FIT_PARTS:
+                fit = ("fit", aim, [g for g in below if volume(*g) <= self.FIT_CELLS])
+                ways.insert(0 if spent["fit"] <= spent["place"] else 2, fit)
+            action, aim, some = next((w for w in ways if w[2]), ("", aim, []))
+            if not some or not below:
+                continue
             box, t = min(some, key=rank)
-            # half of the time for either way of placing; the exact one is hopeless for large cases
-            small = size <= self.FIT_PARTS and volume(box, t) <= self.FIT_CELLS
-            action = "fit" if small and spent["fit"] <= spent["place"] else "place"
-            n = tried[_case(action, box, t, goal)]
             seconds = max(40.0, 2 * self.unit) if action == "fit" else self.unit
-            return Proposal(action, seconds=seconds * 2 ** min(n, 4), box=box,
+            if best and volume(box, t) >= limit:
+                seconds, how["why"] = 4 * self.unit, f"a roomy start, to be squeezed below volume {limit}"
+            return Proposal(action, seconds=seconds * 2 ** min(tried[_case(action, box, t, goal)], 4), box=box,
                             tiling=t, **how)
         return None
 
@@ -796,10 +806,12 @@ class Orchestrator:
             rec["found"] += 1
             v = task.verify(f, box, tiling)
             if v.ok:
-                text = self._admit(f, box, tiling, v, entry.origin, rec)
+                texts = [self._admit(f, box, tiling, v, entry.origin, rec)]
                 if "unproved" in rec:
                     rec["unproved_recipe"] = recipe(entry.net)
-                return f"{where}: {text}"
+                elif not rec["archived"] and (left := end - time.monotonic()) > 10:
+                    texts += self._tighten(f, box, tiling, entry.net, entry.origin, rec, left)
+                return f"{where}: " + "; ".join(texts)
             self._learn(v, entry, rec)
             pool = [q for q in pool if q.fails < 3 and q in self.known]
         return f"{where}: {rec['found']} layouts, all refuted by the checker"
@@ -871,42 +883,35 @@ class Orchestrator:
         return f, v
 
     def _squeeze(self, p: Proposal, rec: dict[str, Any]) -> str:
-        task, d = self.task, list(self.archive)[p.design]
-        rec["key"], stacked = d.key, d.tiling["kind"] != "none"
-        kinds = {b.block_type for b in d.found.circuit.blocks.values()}
-        palette = dict(PALETTE_ALL)
-        if not kinds & {BlockType.COMP_CMP, BlockType.COMP_SUB}:
-            palette = {k: x for k, x in palette.items() if not k.startswith("COMP") and k != "RS_BLOCK"}
-        verdicts: dict[int, Verdict] = {}
-        texts: list[str] = []
+        """Take planes out of an archived design with its network unchanged."""
+        d = list(self.archive)[p.design]
+        rec["key"], net = d.key, _netlist(json.loads(d.netlist))
+        if any(q[0].startswith("COMP") for q in net.parts):
+            net = _check_net((self.task, net, False, self.runs()))[2][0]
+        texts = self._tighten(d.found, d.dims, d.tiling, net, d.provenance, rec, p.seconds, d)
+        return f"design {p.design}: " + ("; ".join(texts) or "no plane of blocks could be taken out")
 
-        def job(dims: Coord, start: Found | None) -> AnnealJob:
-            return AnnealJob(dims, task.in_ports(dims, stacked), task.out_ports(dims, stacked), self.runs(),
-                             dict(d.tiling), palette, threads=self.threads, seed=self.seed + len(self.records),
-                             link=task.link if stacked else None)
+    def _tighten(self, f: Found, box: Coord, tiling: Stacking, net: Netlist, provenance: str, rec: dict[str, Any],
+                 seconds: float, parent: Design | None = None) -> list[str]:
+        """Every smaller layout on the way is a candidate for the archive."""
+        task, texts, stacked = self.task, [], tiling["kind"] != "none"
 
-        def accept(f: Found, dims: Coord) -> bool:
-            v = verdicts[id(f)] = task.verify(f, dims, d.tiling)
-            if not v.ok:
+        def narrower(b: Coord) -> Stacking:
+            return {**tiling, "pitch": b[0]} if stacked else tiling
+
+        def accept(g: Found, b: Coord) -> bool:
+            v = task.verify(g, b, narrower(b))
+            if v.ok:
+                texts.append(f"{place_name(b, narrower(b))}: {self._admit(g, b, narrower(b), v, provenance, rec, parent)}")
+            else:
                 self._learn(v, None, rec)
             return v.ok
 
-        def step(f: Found, dims: Coord) -> None:
-            texts.append(self._admit(f, dims, d.tiling, verdicts[id(f)], d.provenance, rec, d))
-
-        f, dims = d.found, d.dims
-        sides = ("z+", "z-", "y+", "y-") if stacked else ("z+", "z-", "y+", "y-", "x+", "x-")
-        for side in sides:                                  # layers that are empty already
-            while (cut := drop_layer(f, dims, side)) and accept(*cut):
-                f, dims = cut
-        end, tries = time.monotonic() + p.seconds, 0
-        while (left := end - time.monotonic()) > 1 and tries < len(sides):
-            # one side at a time, so that the time limit holds
-            side = sides[tries % len(sides)]
-            n = len(texts)
-            f, dims = shrink(job, f, dims, (side,), min(left, p.seconds / len(sides)), 1, accept, on_step=step)
-            tries = 0 if len(texts) > n else tries + 1
-        return f"design {p.design}: " + ("; ".join(texts) or "no layer could be cleared")
+        LayoutCompressor(net, narrower, lambda b: (task.in_ports(b, stacked), task.out_ports(b, stacked)), accept,
+                         task.link if stacked else None, bool(net.slack) or task.analog_out,
+                         step_time=max(12.0, seconds / 8), processes=self.threads,
+                         seed=self.seed + len(self.records)).run(f, box, seconds)
+        return texts
 
     def _compress(self, p: Proposal, rec: dict[str, Any]) -> str:
         if not isinstance(self.task, TruthTask) or self.task.link:

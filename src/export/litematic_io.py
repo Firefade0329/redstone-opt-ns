@@ -19,7 +19,7 @@ from nbtlib.tag import Byte, Compound, Int, List, String
 
 from ..core.circuit import Circuit, glyph
 from ..core.spec import PhysicsConfig, PortSpec, load_physics
-from ..core.types import (AIR, COMPARATORS, DIODES, HORIZONTAL_DIRS, TIMED, BlockState, BlockType, Coord,
+from ..core.types import (AIR, COMPARATORS, HORIZONTAL_DIRS, TIMED, BlockState, BlockType, Coord,
                           Direction, add_coord, opposite_dir, sub_coord)
 from ..physics.rules import Netlist, compile_netlist, dust_shape
 from ..physics.simulator import StaticRedstoneSimulator

@@ -3,6 +3,7 @@ import copy
 import random
 from dataclasses import replace
 from itertools import count, islice, permutations, product
+from math import prod
 
 import pytest
 from test_simulator_fuzz import random_circuit
@@ -11,7 +12,7 @@ from src.core import BlockType, PortSpec
 from src.core.types import TIMED
 from src.meta_agent.dsl import network_of
 from src.solver.anneal import InPort, OutPort
-from src.solver.cpsat_layout import embed
+from src.solver.cpsat_layout import LayoutCompressor, embed
 from src.solver.place_route import Netlist, loss_ranges, repeater_variants
 
 INVERTERS = Netlist([["TORCH", 1, [[2, 0]], 0, [], 0], ["TORCH", 1, [[0, 0]], 0, [], 0]], [[[1, 0]]],
@@ -43,6 +44,26 @@ def test_two_inverters_are_placed_and_have_a_smallest_box():
     order = [next(i for i, c in enumerate(sorted(r.cells.values())) if c == r.cells[k]) for k in range(2)]
     assert {s for s, _ in got.outs[0]} == {order[1]}
     assert embed(INVERTERS, (1, 2, 3), [InPort("A")], [OutPort("Y")]).status == "INFEASIBLE"
+
+
+def test_compressor_takes_planes_out():
+    """Starting from a loose layout, every smaller one realises the same network, and the ports stay on their faces."""
+    faces = lambda box: ([InPort("A", [v for v in product(*map(range, box)) if v[2] == 0 and v[1]])],  # noqa: E731
+                         [OutPort("Y", cells=[v for v in product(*map(range, box)) if v[2] == box[2] - 1])])
+    start = (3, 3, 7)
+    r = embed(INVERTERS, start, *faces(start), seed=3)
+    seen = []
+
+    def accept(f, box):
+        seen.append(box)
+        assert shape(network_of(f.circuit, f.inputs, f.outputs)) == shape(INVERTERS)
+        assert f.inputs[0].coord[2] == 0 and f.outputs[0].coord[2] == box[2] - 1
+        return prod(box) >= 12                            # refuse the last step or two: the search has to go on
+    tool = LayoutCompressor(INVERTERS, lambda box: {"kind": "none"}, faces, accept, step_time=5, processes=2)
+    f, box = tool.run(r.found, start, 40)
+    assert 12 <= prod(box) <= 24
+    assert all(prod(b) < prod(a) for a, b in zip([start, *[b for b in seen if prod(b) >= 12]], seen))
+    assert all(0 <= x < n for v in f.circuit.blocks for x, n in zip(v, box))
 
 
 def cases(seeds):

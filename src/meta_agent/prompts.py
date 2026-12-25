@@ -46,8 +46,9 @@ fit       put known networks (with "parts": only those with at most that many) i
           "tiling". Complete search for one network after the other: a layout or a proof that this network does
           not fit. The best choice up to about 9 parts and 200 cells.
 place     the same by simulated annealing, for larger networks and boxes.
-squeeze   shrink the box of an archived design (its number in "design") by simulated annealing.
-compress  the same with exact re-solves of small windows (truth tables only).
+squeeze   take planes of blocks out of an archived design (its number in "design"), one after the other, and place
+          the parts next to the cut anew. The network stays the same.
+compress  re-solve small windows of an archived design exactly, which may change the network (truth tables only).
 exact     complete search of a small box (truth tables, up to about 40 cells): a layout or a proof that none exists.
 stop      end the run early."""
 

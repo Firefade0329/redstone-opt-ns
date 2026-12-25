@@ -9,7 +9,6 @@ a difference. (That comparison covers this file, not ``src``; ``test_measured_mo
 updates are handled depth first. ``dir`` of a repeater or comparator is its output direction; a torch hangs on
 ``pos - dir``.
 """
-import random
 
 VEC = {"D": (0, -1, 0), "U": (0, 1, 0), "N": (0, 0, -1), "S": (0, 0, 1), "W": (-1, 0, 0), "E": (1, 0, 0)}
 OPP = {"D": "U", "U": "D", "N": "S", "S": "N", "W": "E", "E": "W"}

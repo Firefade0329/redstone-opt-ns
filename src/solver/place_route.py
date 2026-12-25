@@ -5,7 +5,7 @@ behaviour, without any geometry. ``place`` puts such a netlist into a box: it mo
 the wires around until the compiled netlist of the layout is exactly the wanted one, and then judges
 the layout with its real dust losses, update priorities and random update orders.
 
-Both steps start from nothing. As with the annealer, a result counts only after ``src.verifier``
+Both steps start from nothing and run in ``rust/redstone_search``. A result counts only after ``src.verifier``
 has checked it.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ from math import prod
 from typing import Any
 
 from ..core.types import Coord
-from .anneal import AnnealJob, Found, InPort, OutPort, Run, _cells, _parse, binary
+from .anneal import Found, InPort, OutPort, Run, _cells, _parse, binary
 
 PALETTE_WIRES: dict[str, float] = {"AIR": 6, "SOLID": 5, "GLASS": 1.5, "DUST": 5, "TARGET": 0.3}
 KINDS = ("TORCH", "REPEATER", "COMP_CMP", "COMP_SUB")
@@ -192,10 +192,9 @@ def place(job: PlaceJob, name: str = "placed", log: list[str] | None = None) -> 
         "sweep": 200_000, "t_hi": 8, "t_lo": 0.5, **job.options}
     if job.link:
         data["link"] = [[outs.index(job.link[0]), ins.index(job.link[1])]]
-    shape = AnnealJob(job.dims, job.inputs, job.outputs, job.runs)
     res = []
     for o in _call("layout", data, log):
-        f = _parse(o, shape, name)
+        f = _parse(o, (*job.inputs, *job.outputs), name)
         f.stats["netlist"] = o["netlist"]
         res.append(f)
     return res

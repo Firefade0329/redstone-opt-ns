@@ -203,7 +203,7 @@ def test_published_designs(path, tie):
 def linked_mismatches(task, f, step, tie, n=3):
     """A ripple counter or adder of ``n`` slices against arithmetic."""
     world, ins, outs = task.stack(f, step, n)
-    rng, bad = random.Random(3), []
+    rng = random.Random(3)
     if isinstance(task, TruthTask):
         cout, cin = task.link
         table, waves, want = task.table, [], []

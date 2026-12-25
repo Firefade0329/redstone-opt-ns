@@ -13,6 +13,7 @@ netlist, box and palette, with dust runs of at most ``max_run`` steps.
 """
 from __future__ import annotations
 
+import multiprocessing
 import random
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -23,10 +24,10 @@ from typing import Any
 from ortools.sat.python import cp_model
 
 from ..core.spec import PortSpec
-from ..core.types import ACTIVE, AIR, BlockState, BlockType, Coord, offset_coord
+from ..core.types import AIR, BlockState, BlockType, Coord, offset_coord
 from .anneal import Found, InPort, OutPort
 from .cpsat_lattice import Placement, Tiling, periodic, single
-from .cpsat_physics import Builder, Encoder, Level, Structure, World, _cost, neg, palette_states
+from .cpsat_physics import Builder, Encoder, Level, Structure, World, neg, palette_states
 from .place_route import Netlist
 
 T = BlockType
@@ -36,14 +37,14 @@ KIND = {"TORCH": T.TORCH, "REPEATER": T.REPEATER, "COMP_CMP": T.COMP_CMP, "COMP_
 
 @dataclass
 class EmbedResult:
-    status: str                                    # OPTIMAL | FEASIBLE | INFEASIBLE | UNKNOWN
+    status: str                                    # FEASIBLE | INFEASIBLE | UNKNOWN
     found: Found | None = None
     cells: dict[int, Coord] = field(default_factory=dict)     # part -> voxel
     stats: dict[str, Any] = field(default_factory=dict)
 
 
 def stacking(dims: Coord, tiling: Mapping[str, Any], linked: bool = False) -> Tiling:
-    """The tiling dictionaries of the annealer (``kind``, ``pitch``, ``dy``, ``dz``) for the encoder."""
+    """A stacking as the searches write it (``kind``, ``pitch``, ``dy``, ``dz``), for the encoder."""
     kind = tiling.get("kind", "none")
     if kind == "none":
         return single(dims)
@@ -65,8 +66,8 @@ def _palette(net: Netlist, wires: Iterable[str]) -> list[str]:
 
 def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence[OutPort],
           tiling: Mapping[str, Any] | None = None, *, link: tuple[str, str] | None = None, exact: bool = False,
-          wires: Iterable[str] = WIRES, max_run: int = 9, objective: Mapping[str, float] | None = None,
-          max_cost: float | None = None, domains: Mapping[Coord, Iterable[BlockState]] | None = None,
+          wires: Iterable[str] = WIRES, max_run: int = 9,
+          domains: Mapping[Coord, Iterable[BlockState]] | None = None,
           hint: Found | None = None, time_limit: float = 60.0, workers: int = 1, seed: int = 0,
           params: Mapping[str, Any] | None = None, prune: bool = True, name: str = "embedded") -> EmbedResult:
     """Search the box for blocks whose compiled netlist is ``net``.
@@ -157,11 +158,6 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                     b.forbid(a, x[1])
                 else:
                     b.imply([a], x[15 - loss if exact and p.analog else 1])
-    if objective:
-        cost = _cost(enc, objective)
-        if max_cost is not None:
-            b.at_least(-cost, -int(max_cost))
-        b.model.minimize(cost)
     if hint is not None:
         s.hint(hint.circuit, {p.name: p.coord for p in (*hint.inputs, *hint.outputs)})
     solver = cp_model.CpSolver()
@@ -179,11 +175,10 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
         "conflicts": solver.num_conflicts, "build_s": round(build, 2), "wall_s": round(time.monotonic() - t0, 2)})
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return out
-    if not objective:
-        out.status = "FEASIBLE"
+    out.status = "FEASIBLE"
     ins, outs = s.ports(solver)
     out.cells = {i: next(v for v, a in x.items() if s.value(a, solver)) for i, x in enumerate(at)}
-    out.found = Found(s.circuit(solver, name), ins, outs, solver.objective_value if objective else 0.0)
+    out.found = Found(s.circuit(solver, name), ins, outs)
     return out
 
 
@@ -215,93 +210,68 @@ def _outward(b: Builder, s: Structure, outputs: Sequence[OutPort], choices: Mapp
 # ------------------------------------------------------------------------------------------------
 @dataclass
 class LayoutCompressor:
-    """Shrink a layout without touching its netlist: remove planes, then clear windows."""
+    """Shrink a layout without touching its network: take out one plane of blocks, push the two halves together and
+    place everything near the cut anew. Every step is a small exact placement, several of them run at once."""
 
     net: Netlist
-    start: Found
-    dims: Coord
     tiling_for: Callable[[Coord], Mapping[str, Any]]
     ports_for: Callable[[Coord], tuple[Sequence[InPort], Sequence[OutPort]]]
+    #: final judge of a smaller layout
     accept: Callable[[Found, Coord], bool]
     link: tuple[str, str] | None = None
     exact: bool = False
-    axes: str = "yz"
-    seam: int = 1
-    window_time: float = 10.0
-    workers: int = 1
+    axes: str = "xyz"
+    #: planes on either side of the cut that are placed anew; larger ones are tried when the smaller ones fail
+    seams: Sequence[int] = (1, 2)
+    step_time: float = 15.0
+    processes: int = 1
     seed: int = 0
-    objective: Mapping[str, float] = field(default_factory=lambda: {"component_count": 10, "block_count": 1})
-    history: list[dict[str, Any]] = field(default_factory=list)
 
-    def cost(self, f: Found) -> float:
-        o = self.objective
-        return sum(o.get("block_count", 0) + (o.get("component_count", 0) if x.block_type in ACTIVE else 0)
-                   for x in f.circuit.blocks.values())
-
-    def run(self, seconds: float) -> tuple[Found, Coord]:
-        self._end, rng = time.monotonic() + seconds, random.Random(self.seed)
-        cur, dims = self.start, self.dims
-        while time.monotonic() < self._end:
-            step = self._shrink(cur, dims, rng)
-            if step is None:
-                break
+    def run(self, start: Found, dims: Coord, seconds: float) -> tuple[Found, Coord]:
+        """The smallest layout reached when no plane can be taken out any more or the time is up."""
+        end, rng, cur = time.monotonic() + seconds, random.Random(self.seed), start
+        while step := self._step(cur, dims, end, rng):
             cur, dims = step
-        while time.monotonic() < self._end:
-            better = self._clear(cur, dims, rng)
-            if better is None:
-                break
-            cur = better
         return cur, dims
 
-    def _solve(self, cur: Found, dims: Coord, free: set[Coord], cap: float | None) -> Found | None:
-        left = min(self.window_time, self._end - time.monotonic())
-        if left <= 0:
-            return None
+    def _step(self, cur: Found, dims: Coord, end: float, rng: random.Random) -> tuple[Found, Coord] | None:
+        cuts = [(axis, k) for axis in map("xyz".index, self.axes) for k in range(dims[axis]) if dims[axis] > 1]
+        rng.shuffle(cuts)
+        jobs = [j for seam in self.seams for axis, k in cuts if (j := self._job(cur, dims, axis, k, seam, end))]
+        with multiprocessing.get_context("fork").Pool(self.processes) as pool:
+            for found, small in pool.imap_unordered(_place_job, jobs):
+                if found is not None and self.accept(found, small):
+                    return found, small
+        return None
+
+    def _job(self, cur: Found, dims: Coord, axis: int, k: int, seam: int, end: float) -> dict[str, Any] | None:
+        small: Coord = tuple(m - (i == axis) for i, m in enumerate(dims))  # type: ignore[assignment]
+
+        def move(c: Coord) -> Coord:
+            x = min(c[axis] - (c[axis] > k), small[axis] - 1)
+            return tuple(x if i == axis else m for i, m in enumerate(c))  # type: ignore[return-value]
+
+        def shift(ps: Sequence[PortSpec]) -> list[PortSpec]:
+            return [p.model_copy(update={"coord": move(p.coord)}) for p in ps]
+
+        blocks = {move(c): x for c, x in cur.circuit.blocks.items() if c[axis] != k}
+        guess = Found(cur.circuit.model_copy(update={"blocks": blocks}), shift(cur.inputs), shift(cur.outputs))
         states = palette_states(_palette(self.net, WIRES))
-        dom = {v: list(dict.fromkeys([AIR, *states, cur.circuit.get(v)])) if v in free
-               else [cur.circuit.get(v)] for v in product(*(range(k) for k in dims))}
-        ins, outs = self.ports_for(dims)
-        here = {p.name: p.coord for p in (*cur.inputs, *cur.outputs)}
-        near = lambda p: [v for v in (p.cells or dom) if v in free or v == here[p.name]]  # noqa: E731
-        ins, outs = [replace(p, cells=near(p)) for p in ins], [replace(p, cells=near(p)) for p in outs]
+        free = {v for v in product(*map(range, small)) if k - seam <= v[axis] < k + seam}
+        dom = {v: list(dict.fromkeys([AIR, *states, guess.circuit.get(v)])) if v in free else [guess.circuit.get(v)]
+               for v in product(*map(range, small))}
+        here = {p.name: p.coord for p in (*guess.inputs, *guess.outputs)}
+        ins, outs = ([replace(p, cells=[v for v in (p.cells or dom) if v in free or v == here[p.name]]) for p in ps]
+                     for ps in self.ports_for(small))
         if any(not p.cells for p in (*ins, *outs)):
             return None
-        r = embed(self.net, dims, ins, outs, self.tiling_for(dims), link=self.link, exact=self.exact, domains=dom,
-                  objective=self.objective if cap is not None else None, max_cost=cap, hint=cur, time_limit=left,
-                  workers=self.workers, seed=self.seed, name=self.start.circuit.name)
-        return r.found if r.found is not None and self.accept(r.found, dims) else None
+        return dict(net=self.net, dims=small, inputs=ins, outputs=outs, tiling=self.tiling_for(small), link=self.link,
+                    exact=self.exact, domains=dom, hint=guess, time_limit=self.step_time, end=end, seed=self.seed,
+                    name=cur.circuit.name)
 
-    def _shrink(self, cur: Found, dims: Coord, rng: random.Random) -> tuple[Found, Coord] | None:
-        moves = [(a, k) for a in map("xyz".index, self.axes) for k in range(dims[a]) if dims[a] > 1]
-        rng.shuffle(moves)
-        for seam in (self.seam, self.seam + 1):
-            for axis, k in moves:
-                small: Coord = tuple(m - (i == axis) for i, m in enumerate(dims))  # type: ignore[assignment]
 
-                def move(c: Coord) -> Coord:
-                    x = min(c[axis] - (c[axis] > k), small[axis] - 1)
-                    return tuple(x if i == axis else m for i, m in enumerate(c))  # type: ignore[return-value]
-
-                shift = lambda ps: [p.model_copy(update={"coord": move(p.coord)}) for p in ps]  # noqa: E731
-                guess = Found(cur.circuit.model_copy(update={"blocks": {
-                    move(c): x for c, x in cur.circuit.blocks.items() if c[axis] != k}}), shift(cur.inputs), shift(cur.outputs))
-                free = {v for v in product(*(range(m) for m in small)) if k - seam <= v[axis] < k + seam}
-                got = self._solve(guess, small, free, None)
-                if got is not None:
-                    self.history.append({"move": "shrink", "dims": small, "cost": self.cost(got)})
-                    return got, small
-                if time.monotonic() >= self._end:
-                    return None
-        return None
-
-    def _clear(self, cur: Found, dims: Coord, rng: random.Random) -> Found | None:
-        size = tuple(min(3, m) for m in dims)
-        spots = list(product(*(range(m - k + 1) for m, k in zip(dims, size))))
-        rng.shuffle(spots)
-        for o in spots:
-            free = {tuple(a + d for a, d in zip(o, off)) for off in product(*(range(k) for k in size))}
-            got = self._solve(cur, dims, free, self.cost(cur) - 1)  # type: ignore[arg-type]
-            if got is not None:
-                self.history.append({"move": "window", "dims": dims, "cost": self.cost(got)})
-                return got
-        return None
+def _place_job(job: dict[str, Any]) -> tuple[Found | None, Coord]:
+    left = job.pop("end") - time.monotonic()
+    if left < 1:
+        return None, job["dims"]
+    return embed(**{**job, "time_limit": min(left, job["time_limit"])}).found, job["dims"]

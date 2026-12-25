@@ -30,7 +30,7 @@ from itertools import product
 
 from ..core.circuit import Circuit
 from ..core.spec import LatticeSpec, PhysicsConfig, PortSpec, load_physics
-from ..core.types import Coord, add_coord, sub_coord
+from ..core.types import Coord, add_coord
 from ..physics.rules import Netlist, PlacementError, Reads, compile_netlist, placement_problems
 from ..physics.simulator import StaticRedstoneSimulator
 from .symmetry import Transform

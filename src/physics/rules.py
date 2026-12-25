@@ -11,9 +11,8 @@ from dataclasses import dataclass, field
 
 from ..core.circuit import Circuit
 from ..core.spec import PhysicsConfig, PortSpec, load_physics
-from ..core.types import (AIR, CARDINAL_6_DIRS, DIODES, DIR_VECTORS, HORIZONTAL_DIRS, TIMED, BlockState,
-                          BlockType, Coord, Direction, add_coord, left_dir, offset_coord, opposite_dir,
-                          right_dir)
+from ..core.types import (CARDINAL_6_DIRS, DIODES, HORIZONTAL_DIRS, TIMED, BlockState, BlockType, Coord, Direction,
+                          left_dir, offset_coord, opposite_dir, right_dir)
 
 BlockAt = Callable[[Coord], BlockState]
 
