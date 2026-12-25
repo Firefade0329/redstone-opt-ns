@@ -520,12 +520,14 @@ class CheckResult:
                 + (f" - {self.reason}" if self.reason else ""))
 
 
-def check(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], env: Environment,
+def check(circuit: Circuit | StaticRedstoneSimulator, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], env: Environment,
           physics: PhysicsConfig | None = None, max_states: int = 2_000_000, arrival: str = "any",
           glitches: bool = True, starts: Iterable[CState] | None = None, burnout: bool = True) -> CheckResult:
-    """Breadth-first search over (circuit state, environment state)."""
+    """Breadth-first search over (circuit state, environment state).
+
+    A simulator in place of the circuit is used as it is, e.g. one that holds an abstract netlist."""
     t0 = time.perf_counter()
-    sim = StaticRedstoneSimulator(circuit, inputs, outputs, physics)
+    sim = circuit if isinstance(circuit, StaticRedstoneSimulator) else StaticRedstoneSimulator(circuit, inputs, outputs, physics)
     net = flatten(sim.net)
     perm = [env.ports.index(p) if p in env.ports else None for p in net.ports]
     if set(env.ports) - set(net.ports):

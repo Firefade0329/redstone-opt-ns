@@ -40,6 +40,8 @@ class Netlist:
     outputs: tuple[str, ...] = ()
     #: share of random wire lengths and tick priorities under which it still works
     tolerance: float = 1.0
+    #: [part, 2 (rear) or 4 (side), source, lowest, highest]: dust losses that may be mixed freely
+    slack: list[list[int]] = field(default_factory=list)
 
     def describe(self) -> str:
         n = len(self.parts)

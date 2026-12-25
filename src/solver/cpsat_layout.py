@@ -7,7 +7,8 @@ that can go wrong in a layout: missing wires, shorts, dust pointing into the wro
 between neighbouring copies.
 
 This is only right for netlists that work with any wire length (``Netlist.tolerance`` 1), or with
-``exact=True``, which also fixes the dust loss at every comparator pin. ``INFEASIBLE`` is a proof for this
+``exact=True``, which also fixes the dust loss at every comparator pin (to a range where the netlist gives
+one in ``slack``). ``INFEASIBLE`` is a proof for this
 netlist, box and palette, with dust runs of at most ``max_run`` steps.
 """
 from __future__ import annotations
@@ -67,7 +68,7 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
           wires: Iterable[str] = WIRES, max_run: int = 9, objective: Mapping[str, float] | None = None,
           max_cost: float | None = None, domains: Mapping[Coord, Iterable[BlockState]] | None = None,
           hint: Found | None = None, time_limit: float = 60.0, workers: int = 1, seed: int = 0,
-          params: Mapping[str, Any] | None = None, name: str = "embedded") -> EmbedResult:
+          params: Mapping[str, Any] | None = None, prune: bool = True, name: str = "embedded") -> EmbedResult:
     """Search the box for blocks whose compiled netlist is ``net``.
 
     ``link=(output, input)``: the output drives that input of the next copy of the stack."""
@@ -83,7 +84,7 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                [v for v in voxels if v[1] > 0 or isinstance(p, OutPort)] for p in (*inputs, *outputs)}
     try:
         s = Structure(b, til, _palette(net, wires), domains, [spec(p) for p in inputs], [spec(p) for p in outputs],
-                      choices, isolate=link is None)
+                      choices, prune=prune, isolate=link is None)
     except ValueError as e:
         return EmbedResult("INFEASIBLE", stats={"why": str(e)})
     enc = Encoder(s)
@@ -110,6 +111,7 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     # interchangeable parts would only repeat the search
     _outward(b, s, outputs, choices, dims)
 
+    span = {(i, f, src): (lo, hi) for i, f, src, lo, hi in net.slack}
     names = list(net.inputs)
     linked = names.index(link[1]) if link else None
     fed = {j for j, _ in net.outs[list(net.outputs).index(link[0])]} if link else set()
@@ -132,7 +134,9 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                     continue                                    # an outer drive of a linked port also reaches back
                 for edges, c, rear_pin in ((rear, rc, True), (side, sc, False)):
                     loss = _loss(edges, src, r, n, linked, fed, net, link)
-                    want = max([c] + ([15 - loss] if loss is not None else []))
+                    lo, hi = span.get((i, 2 if rear_pin else 4, src if r == 0 or link is None else n + linked),
+                                      (loss, loss)) if loss is not None else (15, 15)
+                    want, most = max(c, 15 - hi), max(c, 15 - lo)
                     if kind == "TORCH":
                         if rear_pin:
                             for gate, host in s.host_edges(q):
@@ -142,7 +146,7 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                         x = w.rear[q] if rear_pin else w.side[q]
                         if exact and kind != "REPEATER" and want:
                             b.imply([a], x[want])
-                            b.forbid(a, x[want + 1])
+                            b.forbid(a, x[most + 1])
                         else:
                             b.imply([a], x[1] if want else neg(x[1]))
         for o, p in enumerate(outputs):

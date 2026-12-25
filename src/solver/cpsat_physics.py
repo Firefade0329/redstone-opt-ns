@@ -504,6 +504,8 @@ class Structure:
         """The site holding the signal of copy ``s`` as seen from rep ``r`` (None: a foreign copy)."""
         if self.tiling.stack:
             return (self.tiling.reps.index(s), (0, 0, 0))
+        if self.tiling.phases > 1:
+            return (self.tiling.canon(s)[0], (0, 0, 0))
         return (r, (0, 0, 0)) if s == self.tiling.reps[r] else None
 
     def level_edges(self, site: Site) -> tuple[list[Edge], list[Edge]]:
