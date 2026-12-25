@@ -29,8 +29,9 @@ import random
 import re
 import time
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from itertools import islice
 from pathlib import Path
 from statistics import median
 from typing import Any, Protocol
@@ -176,6 +177,12 @@ class Architect(Protocol):
 # ------------------------------------------------------------------------------------------------
 # the fixed policy
 # ------------------------------------------------------------------------------------------------
+def wanted_pitch(task: Task) -> int:
+    """Blocks per slice along the stack that the task asks for; 0 for free-standing modules."""
+    lat = task.spec.lattice
+    return 0 if lat.type == "none" else lat.basis[0][0] // (2 if lat.type == "ab_tileable_1d" else 1)
+
+
 def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
     """Every box and stacking inside the limits of the task. Stacks may be two blocks tighter or wider than the
     wanted period: volume counts per slice, so a wider and lower slice can win."""
@@ -186,10 +193,8 @@ def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
         wide = lat.bounding_hint.get("max_x", deep)
         return [((x, y, z), dict(NO_TILING)) for x in range(2, wide + 1) for y in range(2, top + 1)
                 for z in range(x, deep + 1)]
-    want = lat.basis[0][0]
-    kinds = ["shift"]
+    want, kinds = wanted_pitch(task), ["shift"]
     if lat.type == "ab_tileable_1d":
-        want //= 2
         first = lat.ab_transform if lat.ab_transform.startswith("mirror") else "shift"
         kinds = [first] + [k for k in ("mirror_x", "mirror_z") if k != first]
     for kind in kinds:
@@ -296,7 +301,7 @@ class OfflineArchitect:
                 goal = (r["max_latency_gt"], r["parts"])
                 tried[_case(r["action"], r["box"], r["tiling"], goal)] += 1
                 turns[goal] += 1
-        want = spec.lattice.basis[0][0] if spec.lattice.basis else 0
+        want = wanted_pitch(v.task)
         for goal in sorted(self.goals(v), key=lambda g: turns[g]):
             cap, parts = goal
             nets = placeable(v.known, cap, parts)
@@ -318,7 +323,7 @@ class OfflineArchitect:
             def rank(g: tuple[Coord, dict[str, Any]]) -> tuple[float, Coord]:
                 """Volume near the aim, compact, near the wanted period, not tried too often."""
                 (_, y, z), t = g
-                off = abs(t["pitch"] - want / (1 + t["kind"].startswith("mirror"))) if t["kind"] != "none" else 0
+                off = abs(t["pitch"] - want) if t["kind"] != "none" else 0
                 return (abs(volume(*g) - aim) / aim + .06 * (abs(y - 4) + abs(z - 5) + off)
                         + .35 * (tried[_case("place", *g, goal)] + tried[_case("fit", *g, goal)]), g[0])
 
@@ -633,6 +638,8 @@ class Orchestrator:
                                    w_yield=2 if "level" in task.modes.values() else 6, t_hi=6, t_lo=.5, sweep=200_000)
         if p.slow:
             how |= dict(t_lo=.3, sweep=600_000)
+        if wanted_pitch(task) == 1:                        # the sides of a part belong to the neighbouring slices
+            how["no_side"] = True
         if p.sketch:
             s = check_sketch(p.sketch, task)
             nets = dsl.fill(s, runs, task.modes, **how)
@@ -651,20 +658,21 @@ class Orchestrator:
         return new
 
     # -- layouts --------------------------------------------------------------------------------------------
-    def _candidates(self, p: Proposal, rec: dict[str, Any]) -> tuple[list[Known], Coord, Stacking, dsl.Sketch | None]:
-        """Networks for a request to place something, best first, and where to put them."""
-        sk = None
-        pool = self.known
+    def _candidates(self, p: Proposal, rec: dict[str, Any]
+                    ) -> tuple[Callable[[], list[Known]], Coord, Stacking, dsl.Sketch | None]:
+        """A request to place something: function that lists the networks for it, best first, and where to put them."""
+        sk, mine = None, lambda k: True
         if p.sketch:
             sk = check_sketch(p.sketch, self.task)
             have = {_id(k.net) for k in self.known}
             self._search(p, p.seconds / 3)
-            origin = f"from sketch ({p.author})"
-            pool = [k for k in self.known if k.origin == origin and (_id(k.net) not in have or sk.complete)]
+            origin, complete = f"from sketch ({p.author})", sk.complete
+            mine = lambda k: k.origin == origin and (complete or _id(k.net) not in have)  # noqa: E731
         box, tiling = p.box or sk.box, p.tiling or (sk and sk.tiling) or dict(NO_TILING)
         rec["box"], rec["tiling"] = box, tiling
         doubt = Counter(tuple(r["unproved_recipe"]) for r in self.records if r.get("unproved_recipe"))
-        return placeable(pool, p.max_latency_gt, None if p.sketch else p.parts, doubt), box, tiling, sk
+        return lambda: placeable(filter(mine, self.known), p.max_latency_gt, None if p.sketch else p.parts, doubt), \
+            box, tiling, sk
 
     @staticmethod
     def _where(p: Proposal, box: Coord, tiling: Stacking) -> str:
@@ -674,7 +682,7 @@ class Orchestrator:
     def _fit(self, p: Proposal, rec: dict[str, Any]) -> str:
         """Exact placement of one network after the other until a layout holds."""
         end, task = time.monotonic() + p.seconds, self.task
-        ranked, box, tiling, sk = self._candidates(p, rec)
+        listed, box, tiling, sk = self._candidates(p, rec)
         stacked, name, where = tiling["kind"] != "none", place_name(box, tiling), self._where(p, box, tiling)
         ins, outs = task.in_ports(box, stacked), task.out_ports(box, stacked)
         for q in (*ins, *outs) if sk else ():
@@ -682,8 +690,8 @@ class Orchestrator:
         fixed = {c: [b] for c, b in sk.fixed.items()} if sk else None
         count: Counter[str] = Counter()
         with multiprocessing.get_context("fork").Pool(self.threads) as pool:
-            ranked = [k for k in ranked if k.fits.get(name) != NO_FIT][:12 * self.threads]
-            nets = self._qualify(pool, ranked, 4 * self.threads, end - p.seconds / 2)
+            nets = self._sound(pool, lambda: [k for k in listed() if k.fits.get(name) != NO_FIT], 4 * self.threads,
+                               end - p.seconds / 2, rec)
             nets.sort(key=lambda k: k.fits.get(name, 0.0))
             jobs = [(i, k.net, box, ins, outs, dict(tiling), dict(
                 link=task.link if stacked else None, exact=bool(k.net.slack) or task.analog_out, domains=fixed,
@@ -718,32 +726,28 @@ class Orchestrator:
             [f"{rec['found']} layouts not accepted"] * bool(rec["found"])
         return f"{where}: " + (", ".join(parts) or "no answer in time")
 
-    def _qualify(self, pool: Any, nets: Sequence[Known], want: int, end: float) -> list[Known]:
-        """Exhaustive check of the bare networks, so that no time goes into placing wrong ones. Networks that
-        depend on wire lengths also get the lengths that they tolerate, and variants with repeaters."""
-        out: list[Known] = []
-        for start in range(0, len(nets), self.threads):
-            some = list(nets[start:start + self.threads])
-            new = [k for k in some if k.sound is None]
-            jobs = [(self.task, k.net, k.tolerant and not self.task.analog_out) for k in new]
+    def _sound(self, pool: Any, listed: Callable[[], list[Known]], want: int, end: float, rec: dict[str, Any]
+               ) -> list[Known]:
+        """Networks that hold for all input sequences and update orders, so that no time goes into placing wrong ones.
+        Those that depend on wire lengths also get the lengths they tolerate, and variants with repeaters."""
+        while True:
+            nets = listed()
+            good, new = [k for k in nets if k.sound], [k for k in nets if k.sound is None][:self.threads]
+            if len(good) >= want or not new or time.monotonic() > end:
+                return good[:want]
+            jobs = [(self.task, k.net, k.tolerant and not self.task.analog_out, self.runs()) for k in new]
             for k, (ok, run, variants) in zip(new, pool.map(_check_net, jobs)):
                 k.sound = ok
-                if run is not None and run not in self.counterexamples and len(self.counterexamples) < 40:
-                    self.counterexamples.append(run)
                 if variants:
-                    k.net = variants[0]
-                    have = {_id(q.net) for q in self.known}
-                    more = [Known(n, k.origin, k.latency_gt, sound=True) for n in variants[1:] if _id(n) not in have]
-                    self.known += more
-                    out += more
-            out += [k for k in some if k.sound]
-            if len(out) >= want or time.monotonic() > end:
-                break
-        return placeable(out)
+                    k.net, have = variants[0], {_id(q.net) for q in self.known}
+                    self.known += [Known(n, k.origin, k.latency_gt, sound=True) for n in variants[1:]
+                                   if _id(n) not in have]
+                self._teach(run, rec)
 
     def _place(self, p: Proposal, rec: dict[str, Any]) -> str:
         end, task = time.monotonic() + p.seconds, self.task
-        ranked, box, tiling, sk = self._candidates(p, rec)
+        listed, box, tiling, sk = self._candidates(p, rec)
+        ranked = listed()
         # mostly the best ones, some others for a chance
         rng = random.Random(self.seed + len(self.records))
         pool = ranked[:40] + rng.sample(ranked[40:], min(20, len(ranked[40:])))
@@ -822,9 +826,12 @@ class Orchestrator:
         rec.setdefault("refuted", []).append(v.reason)
         if entry:
             entry.fails += 1
-        if v.counterexample is None or v.counterexample in self.counterexamples:
+        self._teach(v.counterexample, rec)
+
+    def _teach(self, run: Run | None, rec: dict[str, Any]) -> None:
+        """Add an input sequence to the stimuli and drop the networks that fail it."""
+        if run is None or run in self.counterexamples:
             return
-        run = v.counterexample
         self.counterexamples.append(run)
         rec["counterexamples"] += 1
         before = len(self.known)
@@ -993,14 +1000,16 @@ class Orchestrator:
 
 
 # -- work done in other processes ------------------------------------------------------------------------------
-def _check_net(job: tuple[Task, Netlist, bool]) -> tuple[bool, Run | None, list[Netlist]]:
-    """(sound, counterexample, variants with loss ranges, the network itself first)"""
-    task, net, tolerant = job
+def _check_net(job: tuple[Task, Netlist, bool, list[Run]]) -> tuple[bool, Run | None, list[Netlist]]:
+    """(sound, counterexample, variants with loss ranges, the network itself first). The ranges rest on the stimuli
+    only, which is enough: every layout is checked in full."""
+    task, net, tolerant, runs = job
     ok, run = task.sound(net)
     if not ok or tolerant or not any(p[0].startswith("COMP") for p in net.parts):
         return ok, run, []
-    works = lambda n: task.sound(n)[0]  # noqa: E731
-    return True, None, [loss_ranges(n, works) for n in [net, *filter(works, repeater_variants(net))]]
+    quick = lambda n: dsl.behaves(n, runs, task.modes, seeds=1)  # noqa: E731
+    more = (n for n in repeater_variants(net) if quick(n) and task.sound(n)[0])
+    return True, None, [loss_ranges(n, quick, limit=60) for n in [net, *islice(more, 4)]]
 
 
 def _fit_one(job: tuple) -> tuple[int, EmbedResult | None]:
