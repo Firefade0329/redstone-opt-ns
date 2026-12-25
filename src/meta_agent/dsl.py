@@ -369,7 +369,8 @@ def network_of(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[P
     reads = lambda r: [[i, k] for i, k in r.comps] + [[n + i, k] for i, k in r.ports]  # noqa: E731
     parts = [[c.kind.name, c.delay_gt // 2, reads(a), a.const, reads(b), b.const]
              for c, a, b in zip(net.comps, flat.rear, flat.side)]
-    return Netlist(parts, [reads(r) for r in flat.outputs.values()], inputs=tuple(net.ports), outputs=tuple(flat.outputs))
+    return Netlist(parts, [reads(r) for r in flat.outputs.values()], inputs=tuple(net.ports),
+                   outputs=tuple(flat.outputs))
 
 
 def netlist_simulator(n: Netlist, order: str = "fifo", seed: int = 0) -> StaticRedstoneSimulator:

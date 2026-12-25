@@ -585,10 +585,25 @@ def prove_combinational(circuit: Circuit, inputs: Sequence[PortSpec], outputs: S
     also proves that no other resting state can follow. ``match``: "level" compares exact strengths,
     "logic" on/off, "auto" decides by the port's domain. ``legal`` restricts the input vectors.
     """
+    args = circuit, inputs, outputs, truth, settle_gt, steady, match, legal, physics, timeout_s
+    r = _prove_combinational(*args)
+    if r.status == "unknown" and r.reason.startswith("race"):
+        again = _prove_combinational(*args, any_order=True)
+        again.wall_time_s += r.wall_time_s
+        return r if again.status == "unknown" else again
+    return r
+
+
+def _prove_combinational(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec],
+                         truth: Truth | Sequence[TruthTableRow], settle_gt: int, steady: str, match: str,
+                         legal: Callable[[dict[str, Level]], Bool] | None, physics: PhysicsConfig | None,
+                         timeout_s: float, any_order: bool = False) -> ProofResult:
     t0 = time.perf_counter()
     sim = StaticRedstoneSimulator(circuit, inputs, outputs, physics)
     net = flatten(sim.net)
     sym = SymCircuit(net)
+    if any_order:
+        sym.any_order()
     f = truth if callable(truth) else _truth_from_rows(truth)
     prop = f"{circuit.name}: outputs = F(inputs) within {settle_gt} gt after any input change"
     assume = [RACE_ASSUMPTION, "inputs change only after the previous change has settled"]

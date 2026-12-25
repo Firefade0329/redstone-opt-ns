@@ -614,9 +614,10 @@ def prove_integrator(circuit: Circuit | Netlist, inputs: Sequence[PortSpec], out
     if both:
         n = level_var("n")
         w = Time("w", *both_widths) if both_widths else Time("w", step_gt, 8 * step_gt, step_gt)
-        parts.append(pr.prove(Lemma(f"{up} and {down} together, {w.lo}..{w.hi} gt" + f" in steps of {w.step}" * (w.step > 1),
-                                    rest, (n,), _pulse(low, pr.vec({up: 15, down: 15}), w), rest, (n,),
-                                    w.hi + settle_gt, lambda t: w.equals(t - settle_gt), [n], [w])))
+        parts.append(pr.prove(Lemma(
+            f"{up} and {down} together, {w.lo}..{w.hi} gt" + f" in steps of {w.step}" * (w.step > 1), rest, (n,),
+            _pulse(low, pr.vec({up: 15, down: 15}), w), rest, (n,), w.hi + settle_gt,
+            lambda t: w.equals(t - settle_gt), [n], [w])))
     res = combine(prop, "z3 induction over hold periods and pulses", parts,
                   [f"a new pulse starts at least {settle_gt} gt after the last one ended",
                    f"pulses last k * {step_gt} gt" + (f" plus at most {late}" if late else "")])

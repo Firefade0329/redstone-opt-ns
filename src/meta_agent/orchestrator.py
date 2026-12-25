@@ -177,8 +177,8 @@ class Architect(Protocol):
 # the fixed policy
 # ------------------------------------------------------------------------------------------------
 def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
-    """Every box and stacking inside the limits of the task. Stacks may be one block tighter or two blocks wider
-    than the wanted period: volume counts per slice, so a wider and lower slice can win."""
+    """Every box and stacking inside the limits of the task. Stacks may be two blocks tighter or wider than the
+    wanted period: volume counts per slice, so a wider and lower slice can win."""
     lat = task.spec.lattice
     top, deep = lat.bounding_hint.get("max_y", 6), lat.bounding_hint.get("max_z", 8)
     out: list[tuple[Coord, dict[str, Any]]] = []
@@ -193,7 +193,7 @@ def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
         first = lat.ab_transform if lat.ab_transform.startswith("mirror") else "shift"
         kinds = [first] + [k for k in ("mirror_x", "mirror_z") if k != first]
     for kind in kinds:
-        for pitch in range(max(1, want - 1), want + 3):
+        for pitch in range(max(1, want - 2), want + 3):
             out += [((pitch, y, z), {"kind": kind, "pitch": pitch, "dy": 0, "dz": 0})
                     for y in range(2, top + 1) for z in range(2, deep + 1)]
     return out
