@@ -35,10 +35,11 @@ Prepare = Sequence[tuple[Mapping[str, int], int]]
 # symbolic variables
 # ------------------------------------------------------------------------------------------------
 class Time:
-    """A symbolic number of gt in ``[lo, hi]``. Comparisons outside the range fold to constants."""
+    """A symbolic number of gt: ``lo, lo + step, .. hi``. Comparisons outside the range fold to constants."""
 
-    def __init__(self, name: str, lo: int, hi: int) -> None:
-        self.name, self.lo, self.hi = name, lo, hi
+    def __init__(self, name: str, lo: int, hi: int, step: int = 1) -> None:
+        self.name, self.lo, self.hi, self.step = name, lo, hi - (hi - lo) % step, step
+        hi = self.hi
         self.var = z3.BitVec(name, 8) if hi > lo else lo
 
     def at_least(self, k: int) -> Bool:
@@ -47,12 +48,15 @@ class Time:
         return False if k > self.hi else z3.UGE(self.var, k)
 
     def equals(self, k: int) -> Bool:
-        if not self.lo <= k <= self.hi:
+        if not self.lo <= k <= self.hi or (k - self.lo) % self.step:
             return False
         return True if self.lo == self.hi else self.var == k
 
     def domain(self) -> list[Bool]:
-        return [] if self.lo == self.hi else [z3.UGE(self.var, self.lo), z3.ULE(self.var, self.hi)]
+        if self.lo == self.hi:
+            return []
+        grid = [z3.URem(self.var - self.lo, self.step) == 0] if self.step > 1 else []
+        return [z3.UGE(self.var, self.lo), z3.ULE(self.var, self.hi), *grid]
 
 
 def level_var(name: str) -> z3.BitVecRef:
@@ -520,7 +524,7 @@ def prove_latch(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[
 # ------------------------------------------------------------------------------------------------
 def prove_integrator(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequence[PortSpec], up: str, down: str,
                      out: str, step_gt: int, settle_gt: int = 20, late: int = 0, both: bool = True,
-                     both_widths: tuple[int, int] = (2, 30), physics: PhysicsConfig | None = None,
+                     both_widths: tuple[int, int] | None = None, physics: PhysicsConfig | None = None,
                      timeout_s: float = 300.0, prepare: Prepare = ()) -> ProofResult:
     """Holding ``up`` for ``k * step_gt`` gt adds exactly ``k`` (at most 15), ``down`` subtracts.
 
@@ -529,7 +533,7 @@ def prove_integrator(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequ
     after a period, running -> rest with the level reached). Induction over the periods gives every
     ``k``; induction over the pulses gives every sequence. A long loop may need ``prepare`` (hold one
     input until it saturates) because freshly placed parts leave stray signals in it. ``both`` adds:
-    simultaneous pulses on the two inputs, any width in ``both_widths``, change nothing.
+    simultaneous pulses on the two inputs change nothing, for up to 8 periods or any width in ``both_widths``.
     """
     t0 = time.perf_counter()
     prop = f"{circuit.name}: +/-1 per {step_gt} gt, all 16 levels, saturating at 0 and 15"
@@ -590,10 +594,11 @@ def prove_integrator(circuit: Circuit, inputs: Sequence[PortSpec], outputs: Sequ
             lambda t, h=high: [l_ite(b_or(t == 0, extra.at_least(t)), a, b) for a, b in zip(h, low)],
             rest, (n,), late + 1 + settle_gt, lambda t: extra.equals(t - 1 - settle_gt), [n], [extra])))
     if both:
-        n, w = level_var("n"), Time("w", *both_widths)
-        parts.append(pr.prove(Lemma(f"{up} and {down} together, {both_widths[0]}..{both_widths[1]} gt", rest, (n,),
-                                    _pulse(low, pr.vec({up: 15, down: 15}), w), rest, (n,),
-                                    both_widths[1] + 1 + settle_gt, lambda t: w.equals(t - 1 - settle_gt), [n], [w])))
+        n = level_var("n")
+        w = Time("w", *both_widths) if both_widths else Time("w", step_gt, 8 * step_gt, step_gt)
+        parts.append(pr.prove(Lemma(f"{up} and {down} together, {w.lo}..{w.hi} gt" + f" in steps of {w.step}" * (w.step > 1),
+                                    rest, (n,), _pulse(low, pr.vec({up: 15, down: 15}), w), rest, (n,),
+                                    w.hi + 1 + settle_gt, lambda t: w.equals(t - 1 - settle_gt), [n], [w])))
     res = combine(prop, "z3 induction over hold periods and pulses", parts,
                   [f"a new pulse starts at least {settle_gt} gt after the last one ended",
                    f"pulses last k * {step_gt} gt" + (f" plus at most {late}" if late else "")])
