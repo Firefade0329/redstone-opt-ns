@@ -28,6 +28,12 @@ pub struct NetJob {
     /// largest dust loss on an edge; 0 = levels do not matter (binary circuits)
     #[serde(default)]
     max_loss: u8,
+    /// repeaters without locks, as in stacks two blocks wide
+    #[serde(default)]
+    no_lock: bool,
+    /// no side inputs at all, as in stacks one block wide
+    #[serde(default)]
+    no_side: bool,
     /// allow constant levels (redstone block behind some dust)
     #[serde(default)]
     consts: bool,
@@ -395,6 +401,12 @@ fn worker(job: &NetJob, modes: &[Mode], seed: u64, stop: &AtomicBool, evals: &At
                 }
             }
             enforce(&mut st, job);
+            for p in st.parts.iter_mut() {
+                if job.no_side || job.no_lock && p.kind == Kind::Rep {
+                    p.side = [ABSENT; MAXN];
+                    p.sc = 0;
+                }
+            }
             legalise(&mut st, nc, np);
             let limit = if cur.is_finite() { cur - temp * rng.unit().max(1e-12).ln() } else { f64::INFINITY };
             let w = weight(&st, n);

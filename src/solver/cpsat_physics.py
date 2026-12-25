@@ -251,7 +251,7 @@ class Structure:
                  inputs: Sequence[PortSpec] = (), outputs: Sequence[PortSpec] = (),
                  port_choices: Mapping[str, Iterable[Coord]] | None = None,
                  physics: PhysicsConfig | None = None, prune: bool = True, self_supported: bool = True,
-                 share: "Structure | None" = None) -> None:
+                 share: "Structure | None" = None, isolate: bool = True) -> None:
         """``domains`` restricts single voxels (one state = fixed block). ``port_choices`` lets the solver
         place a port on any listed voxel; other ports stay at ``PortSpec.coord``.
 
@@ -260,7 +260,8 @@ class Structure:
         that every part stands on or hangs from a block of its own copy, so that a stack can end anywhere.
 
         ``share`` reuses the block and port variables of another structure in different surroundings, e.g.
-        the same module free-standing and inside a stack."""
+        the same module free-standing and inside a stack. ``isolate=False`` lets periodic copies read each
+        other; the caller then has to say what may pass."""
         self.b, self.tiling, self.ph = b, tiling, physics or load_physics()
         self.self_supported = self_supported
         self._sets: dict[tuple, Lit] = {}
@@ -275,7 +276,7 @@ class Structure:
         else:
             self._make_blocks(palette, domains, inputs, outputs, port_choices)
         self._post_placement()
-        if not tiling.stack:
+        if isolate and not tiling.stack:
             self._post_isolation()
         if prune and share is None:
             self._post_prune()

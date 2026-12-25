@@ -59,12 +59,16 @@ class Tiling:
 
     ``stack`` instead lists the placements of a finite stack; its copies may exchange signals and each
     one gets its own dynamic variables.
+
+    ``phases=n`` gives n successive copies of an endless stack their own dynamic variables, so that signals
+    passed along the stack can be told apart from a module's own ones.
     """
 
     box: Coord
     translations: tuple[Coord, ...] = ()
     partner: Placement | None = None
     stack: tuple[Placement, ...] = ()
+    phases: int = 1
     reps: list[Placement] = field(init=False)
     _near: list[Placement] = field(init=False, repr=False)
     _where: dict[Coord, list[tuple[Placement, Coord]]] = field(init=False, repr=False)
@@ -73,8 +77,14 @@ class Tiling:
     def __post_init__(self) -> None:
         if self.stack and (self.translations or self.partner):
             raise ValueError("a finite stack has no lattice")
+        if self.phases > 1 and (self.partner or len(self.translations) != 1 or self.stack):
+            raise ValueError("phases need a plain stack along one vector")
         if self.stack:
             self.reps = list(self.stack)
+        elif self.phases > 1:
+            t, n = self.translations[0], self.phases
+            self.reps = [Placement(offset=(k * t[0], k * t[1], k * t[2])) for k in range(n)]
+            self.translations = ((n * t[0], n * t[1], n * t[2]),)
         else:
             self.reps = [IDENTITY]
             if self.partner is not None and not self._is_group():
@@ -113,7 +123,7 @@ class Tiling:
         if self.stack:
             yield from self.stack
             return
-        bases = [IDENTITY] + ([self.partner] if self.partner else [])
+        bases = self.reps if self.phases > 1 else [IDENTITY] + ([self.partner] if self.partner else [])
         span = range(-9, 10) if len(self.translations) <= 1 else range(-5, 6)
         X, Y, Z = self.box
         for n in product(span, repeat=len(self.translations)):
@@ -185,7 +195,7 @@ class Tiling:
     def cell_volume(self) -> int:
         """Stacked volume per module: pitch times cross-section (1D), or the lattice determinant."""
         X, Y, Z = self.box
-        half = 2 if self.partner is not None else 1
+        half = 2 if self.partner is not None else self.phases
         if len(self.translations) == 3:
             a, b, c = self.translations
             det = (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
