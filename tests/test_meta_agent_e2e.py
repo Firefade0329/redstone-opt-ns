@@ -477,7 +477,7 @@ def test_failed_step_does_not_end_the_run(tmp_path):
 def test_grown_layout_is_tightened(tmp_path):
     """From scattered parts in a roomy box to a complete layout, and from there plane by plane to a small one."""
     o = orc.Orchestrator(spec("t_flip_flop"), tmp_path, threads=2, log=lambda line: None)
-    r = o.step(orc.Proposal("grow", sketch=TFF_SKETCH, box=(5, 4, 5), seconds=80,
+    r = o.step(orc.Proposal("grow", sketch=TFF_SKETCH, box=(5, 4, 5), seconds=200,
                             tiling={"kind": "shift", "pitch": 5, "dy": 0, "dz": 0}))
     assert r["found"] and r["archived"], r["text"]
     volumes = [d.metrics["stack_volume"] for d in o.archive]

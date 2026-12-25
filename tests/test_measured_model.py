@@ -1,5 +1,6 @@
 """The event simulator against the model that was compared with official servers (see ``measured_model``)."""
 import random
+from collections.abc import Mapping
 from itertools import product
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from measured_model import Cell, World
 
 from src.core import AIR, BlockType, Circuit, PortSpec, block
 from src.core.spec import CircuitSpec
-from src.core.types import TIMED
+from src.core.types import TIMED, Coord
 from src.meta_agent.task import Task, TruthTask
 from src.physics.rules import placement_problems
 from src.physics.simulator import StaticRedstoneSimulator
@@ -20,8 +21,8 @@ ROOT = Path(__file__).parent.parent
 DESIGNS = sorted((ROOT / "results").glob("**/designs/*_v*[0-9].json"))
 
 
-def world_at_rest(sim: StaticRedstoneSimulator, seed: int | None) -> World:
-    """The same blocks with the levels of the simulator."""
+def world_at_rest(sim: StaticRedstoneSimulator, seed: int | None, levels: Mapping[Coord, int] | None = None) -> World:
+    """The same blocks with the levels of the simulator, inputs at ``levels``."""
     cells = {}
     part = {c.coord: sim.state.out[c.index] for c in sim.net.comps}
     dust = {d.coord: sim.state.dust[d.index] for d in sim.net.dusts}
@@ -33,6 +34,8 @@ def world_at_rest(sim: StaticRedstoneSimulator, seed: int | None) -> World:
             c.power, c.on = part[p], part[p] > 0
         elif b.block_type is T.DUST:
             c.power = dust[p]
+    for p, x in (levels or {}).items():
+        cells[p].ext = x
     w = World(cells, None if seed is None else random.Random(seed))
     w.poke_all()
     return w
@@ -134,10 +137,7 @@ def drive(circuit, ins, outs, start, waves, tie):
     """Output levels after every gt of ``waves``, starting at rest under ``start``."""
     sim = StaticRedstoneSimulator(circuit, ins, outs)
     assert sim.settle(start, 400) is not None
-    w = world_at_rest(sim, tie)
-    for p in ins:
-        w.c[p.coord].ext = start[p.name]
-    w.poke_all()
+    w = world_at_rest(sim, tie, {p.coord: start[p.name] for p in ins})
     assert not w.pending
     for x in waves:
         w.block_ticks()

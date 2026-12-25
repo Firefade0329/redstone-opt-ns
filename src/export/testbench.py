@@ -394,7 +394,13 @@ class _Builder:
 
     # -- search -----------------------------------------------------------------------------------
     def solve(self) -> tuple[Circuit, list[_Part]]:
+        def parts_for(model: Circuit, port: PortSpec, is_input: bool) -> Iterator[_Part]:
+            return (self._input_parts if is_input else self._output_parts)(model, port)
+
         jobs = [(p, True) for p in self.inputs] + [(p, False) for p in self.outputs]
+        # ports with the fewest spots first, otherwise a crowded one is found out about again and again
+        spots = {p.name: sum(self.check([x]) is not None for x in parts_for(self.module, p, i)) for p, i in jobs}
+        jobs.sort(key=lambda job: spots[job[0].name])
         deepest = 0
 
         def place(i: int, parts: list[_Part], model: Circuit) -> tuple[Circuit, list[_Part]] | None:
@@ -403,7 +409,7 @@ class _Builder:
             if i == len(jobs):
                 return model, parts
             port, is_input = jobs[i]
-            options = list((self._input_parts if is_input else self._output_parts)(model, port))
+            options = list(parts_for(model, port, is_input))
             # keep levers and lamps out of the module where possible; the sort is stable
             options.sort(key=lambda x: self._inside(x.lamps[0] if x.lamps else next(
                 (c for c, k in x.looks.items() if k in ("lever", "barrel")), x.anchor)))

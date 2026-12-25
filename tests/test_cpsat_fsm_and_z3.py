@@ -29,7 +29,6 @@ from src.verifier import z3_closure as zc
 
 DATA = Path(__file__).parent / "data"
 ROOT = Path(__file__).parents[1]
-RESULTS = ROOT / "results/phase3"
 ON = 15
 Q_BY_STATE = {0: {"Q": ex.is_off}, 1: {"Q": ex.is_on}}
 LOGIC = ("SOLID", "DUST", "TORCH", "REPEATER:1")
@@ -239,7 +238,7 @@ def test_benchmark_3_1_attack():
 # Benchmarks 3.2 and 3.3: published designs of the 16-level memory cell and the up/down integrator
 # ------------------------------------------------------------------------------------------------
 def designs(task: str) -> list:
-    files = sorted((RESULTS / task / "designs").glob("*_v*[0-9].json"))
+    files = sorted((ROOT / "results").glob(f"phase*/{task}/designs/*_v*[0-9].json"))
     assert files, f"no published design for {task}"
     return files
 
@@ -285,7 +284,8 @@ def test_integrator_counts_periods(path):
     a = Attacker(f.circuit, f.inputs, f.outputs, ref, task.settle, [Engine("game", origin=(3, 0, 5)), Engine("simulator", 1)])
     rest = ({"UP": 0, "DN": 0}, task.settle)
     for level in range(16):
-        walk = [({"DN": ON}, 16 * task.step), rest, ({"UP": ON}, level * task.step or 1), rest]
+        walk = [({"DN": ON}, 16 * task.step), rest]           # inputs are held for whole periods, as the task says
+        walk += [({"UP": ON}, level * task.step), rest] if level else []
         for k in (1, 2, 5, 16):
             walk += [({"UP": ON, "DN": ON}, k * task.step), rest, ({"UP": ON}, k * task.step), rest,
                      ({"DN": ON}, k * task.step), rest]

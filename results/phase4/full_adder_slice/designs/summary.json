@@ -1,0 +1,26 @@
+[
+ {
+  "name": "full_adder_slice_v180_t8_n6",
+  "stack_volume": 180,
+  "max_latency_gt": 8,
+  "component_count": 6,
+  "stacking": "every 6 blocks",
+  "provenance": "from scratch: random network search, then grown into a 7x5x7 box and squeezed; box sizes and seeds chosen by the developer (Claude)",
+  "testbench": true,
+  "stack_file": "with levers and lamps, none between the copies",
+  "z3": "proved",
+  "search": "proved"
+ },
+ {
+  "name": "full_adder_slice_v150_t10_n6",
+  "stack_volume": 150,
+  "max_latency_gt": 10,
+  "component_count": 6,
+  "stacking": "every 6 blocks",
+  "provenance": "from scratch: random network search, then grown into a 7x5x7 box and squeezed; box sizes and seeds chosen by the developer (Claude)",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved"
+ }
+]

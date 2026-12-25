@@ -177,12 +177,18 @@ def _export_row(task: Task, m: Design, path: Path, mc_version: str) -> str:
     idle = {p.name: task.idle[p.name.rstrip("0123456789")] for p in ins}
     how = dict(name=path.stem, description=f"{ROW} copies, {stack_text(m.tiling)}", inputs=ins, outputs=outs,
                resting=idle, mc_version=mc_version)
-    try:
-        export_litematic(world, path, testbench=True, **how)
-        return "with levers and lamps"
-    except TestbenchError as e:
-        export_litematic(world, path, **how)
-        return f"bare modules: {e}"
+    shown = [(outs, "with levers and lamps")]
+    if task.link:                                          # signals between copies need no lamp to try it by hand
+        inner = {f"{task.link[0]}{i}" for i in range(ROW - 1)}
+        shown.append(([p for p in outs if p.name not in inner], "with levers and lamps, none between the copies"))
+    for lamps, text in shown:
+        try:
+            export_litematic(world, path, testbench=True, **{**how, "outputs": lamps})
+            return text
+        except TestbenchError as e:
+            reason = e
+    export_litematic(world, path, **how)
+    return f"bare modules: {reason}"
 
 
 def stack_text(t: Mapping[str, Any]) -> str:

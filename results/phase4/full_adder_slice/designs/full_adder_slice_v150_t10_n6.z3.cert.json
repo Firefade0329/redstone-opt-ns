@@ -1,0 +1,960 @@
+{
+  "format": 1,
+  "circuit_name": "full_adder_slice",
+  "circuit_sha256": "25766776845c6684ab7b9c3f5457d667ed12c4fb14e0e63f09629acfba153824",
+  "circuit": {
+    "name": "full_adder_slice",
+    "blocks": [
+      [
+        0,
+        3,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        4,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        4,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        4,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        4,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        4,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        "COMP_SUB",
+        "N",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        4,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        3,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        3,
+        2,
+        "TORCH",
+        "S",
+        1,
+        0
+      ],
+      [
+        2,
+        3,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        4,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        4,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        0,
+        "TORCH",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        4,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        4,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        4,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        4,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        0,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        0,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        1,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        1,
+        2,
+        "TORCH",
+        "W",
+        1,
+        0
+      ],
+      [
+        4,
+        1,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        2,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        2,
+        "COMP_SUB",
+        "N",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        4,
+        "TORCH",
+        "E",
+        1,
+        0
+      ],
+      [
+        4,
+        4,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        4,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        4,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        0,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        0,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        1,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        1,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        1,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        1,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        2,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        2,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        2,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        3,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        3,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        3,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        3,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        4,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        4,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        4,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        5,
+        4,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ]
+    ],
+    "metadata": {
+      "dims": [
+        6,
+        5,
+        5
+      ],
+      "tiling": {
+        "kind": "shift",
+        "pitch": 6,
+        "dy": 0,
+        "dz": 0
+      },
+      "next_slice": [
+        6,
+        0,
+        0
+      ],
+      "inputs": [
+        {
+          "name": "A",
+          "coord": [
+            3,
+            4,
+            4
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": null
+        },
+        {
+          "name": "B",
+          "coord": [
+            1,
+            1,
+            4
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": null
+        },
+        {
+          "name": "CI",
+          "coord": [
+            0,
+            4,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "S",
+          "coord": [
+            1,
+            2,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": null
+        },
+        {
+          "name": "CO",
+          "coord": [
+            5,
+            4,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": null
+        }
+      ],
+      "found_by": ""
+    }
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "A",
+        "coord": [
+          3,
+          4,
+          4
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false
+      },
+      {
+        "name": "B",
+        "coord": [
+          1,
+          1,
+          4
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false
+      },
+      {
+        "name": "CI",
+        "coord": [
+          0,
+          4,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "S",
+        "coord": [
+          1,
+          2,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false
+      },
+      {
+        "name": "CO",
+        "coord": [
+          5,
+          4,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false
+      }
+    ]
+  },
+  "property": "full_adder_slice: outputs = F(inputs) within 10 gt after any input change",
+  "method": "z3/fixpoint",
+  "result": "proved",
+  "reason": "",
+  "assumptions": [
+    "game rules as in docs/PHYSICS.md, 1 gt resolution; holds for every order of same-priority ticks and every arrival moment of inputs within a gt",
+    "inputs change only after the previous change has settled"
+  ],
+  "steps": [],
+  "stats": {
+    "parts": 6,
+    "conditions": 3
+  },
+  "z3_version": "5.5.0",
+  "wall_time_s": 0.354,
+  "queries": [
+    {
+      "name": "equivalence",
+      "file": "full_adder_slice_v150_t10_n6.z3.0.smt2.gz",
+      "sha256": "3e5466169377eb2d146afcd829091e898bb2669b092d14cab67d41cee403440f",
+      "expected": "unsat"
+    }
+  ]
+}

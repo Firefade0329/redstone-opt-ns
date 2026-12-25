@@ -54,6 +54,8 @@ class LayoutGrower:
     spare: int = 8
     #: most cells that are filled anew at once, one of these at random: large windows find more, small ones are quick
     windows: Sequence[int] = (50, 80, 110)
+    #: but never more than this part of the box
+    share: float = .6
     #: blocks that a connection may cost, and how much more with every window in which it stays missing
     worth: float = 20
     raises: float = 1
@@ -64,6 +66,13 @@ class LayoutGrower:
     steps: int = field(default=0, init=False)
     #: connections that the best layout so far lacks; -1 before there is any
     missing: int = field(default=-1, init=False)
+
+    def __post_init__(self) -> None:
+        if self.link:
+            # copies only meet at their faces; a linked inlet that wanders off would have to be brought back
+            face = [v for v in product(*map(range, self.dims)) if self._beyond(v)]
+            self.inputs = [replace(p, cells=[v for v in face if p.cells is None or v in p.cells])
+                           if p.name == self.link[1] else p for p in self.inputs]
 
     def run(self, seconds: float) -> Found | None:
         """A complete layout, or ``None`` when the time is up."""
@@ -129,9 +138,7 @@ class LayoutGrower:
                 taken.append(rng.choice(far) if far else (-9, -9, -9))
                 return taken[-1] if far else None
 
-            edge = [v for v in cells if self._beyond(v)] if self.link else []
-            ports = {p.name: pick(edge if self.link and p.name == self.link[1] else cells if p.cells is None else
-                                  p.cells) for p in self.inputs}
+            ports = {p.name: pick(cells if p.cells is None else p.cells) for p in self.inputs}
             parts = [pick(cells) for _ in self.net.parts]
             if None in ports.values() or None in parts:
                 continue
@@ -154,7 +161,7 @@ class LayoutGrower:
         ports = {p.name: p.coord for p in (*layout.inputs, *layout.outputs)}
         ends = self._gap(cur, ports, rng) if rng.random() < .65 else [rng.choice(cells)]
         rng.shuffle(ends)
-        most = rng.choice(self.windows)
+        most = min(rng.choice(self.windows), int(self.share * len(cells)))
         free = self._corridor(*ends, rng, cells, most) if len(ends) == 2 and rng.random() < .55 else \
             self._boxes(ends, rng, cells, most)
         states = self._states()
@@ -179,7 +186,8 @@ class LayoutGrower:
             # it leaves this copy next to the inlet of the following one
             signals = [s for s, _ in self.net.outs[list(self.net.outputs).index(self.link[0])]]  # type: ignore[index]
             inlet = ports[self.link[1]]                                                         # type: ignore[index]
-            goal = rng.choice(self._beyond(inlet) or [inlet])
+            doors = [v for v in cur.nets[signal] if self._beyond(v)]     # the inlet could move along its own wire
+            goal = rng.choice(self._beyond(rng.choice(doors) if doors and rng.random() < .3 else inlet))
         else:
             goal = ports[reader] if isinstance(reader, str) else cur.cells[reader]
         have = [v for s in signals for v in (cur.cells[s] if s < n else ports[self.net.inputs[s - n]], *cur.nets[s])]

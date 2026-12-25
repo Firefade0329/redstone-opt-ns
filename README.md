@@ -21,13 +21,14 @@
 | 16 档存储（记住 0–15 的信号强度） | 48 | 10 gt | 4 | 单个 | [hex_memory](results/phase3/hex_memory/designs) |
 | 加减积分器（按住就每 4 gt 加一或减一，0 到 15） | 60 / 45 | 4 / 6 gt | 4 / 5 | 单个 | [analog_updown_integrator](results/phase4/analog_updown_integrator/designs) |
 | 计数器的一位（可串成 n 位） | 48 / 36 | 4 / 8 gt | 5 | 每隔 4 格 | [ripple_counter_slice](results/phase4/ripple_counter_slice/designs) |
-<!-- ADDER -->
+| 全加器（一位加法，可串成 n 位加法器） | 180 / 150 | 8 / 10 gt | 6 | 每隔 6 格 | [full_adder_slice](results/phase4/full_adder_slice/designs) |
 
 ## 拿来就用
 
 1. 从 `results/` 里挑一个 `.litematic`，放进游戏的 `schematics` 文件夹，用 Litematica 加载。
 2. 想直接试：选名字带 `_testbench`（一片）或 `_x4`（四片堆在一起）的，输入接好了拉杆，输出接了红石灯，旁边有告示牌。
    计数器的 `_x4` 就是一个完整的 4 位二进制计数器：扳动拉杆，四盏灯从 0 数到 15。
+   全加器的 `_x4` 是一个完整的 4 位加法器：两排拉杆是两个加数，灯显示和。
    什么后缀都没有的是单个模块，堆叠方式写在同目录的 `summary.json` 里（`every 4 blocks` 就是每隔 4 格放一份）。
 3. 文件名里的 `v36_t8_n5` 表示：每片占 36 格，最慢 8 gt（4 红石刻）出结果，用了 5 个元件（火把、中继器、比较器）。
 
