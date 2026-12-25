@@ -552,6 +552,11 @@ def _truth_from_rows(rows: Sequence[TruthTableRow]) -> Truth:
     return f
 
 
+def listed(rows: Sequence[TruthTableRow]) -> Callable[[dict[str, Level]], Bool]:
+    """For ``legal``: only the input vectors of these rows occur."""
+    return lambda x: b_or(*(b_and(*(b_not(l_ne(x[k], v)) for k, v in row.inputs.items())) for row in rows))
+
+
 def _match(domain: str, match: str, got: Level, want: Level) -> Bool:
     """Violation condition of one output."""
     if match == "level" or (match == "auto" and domain == "analog_15"):
@@ -613,6 +618,7 @@ def _prove_combinational(circuit: Circuit, inputs: Sequence[PortSpec], outputs: 
     x_old, x_new = dict(zip(net.ports, old)), dict(zip(net.ports, new))
     ob = Obligations(sym)
     if legal:
+        assume.append("only the listed input vectors occur" if truth is not f else "only legal input vectors occur")
         ob.assume += [c for c in (legal(x_old), legal(x_new)) if c is not True]
     st = start = sym.free("s", old)
     table: list[tuple[tuple[int, ...], CState]] = []

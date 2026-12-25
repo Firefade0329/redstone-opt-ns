@@ -5,6 +5,7 @@ CP-SAT is used here to check it, to rebuild parts of it and to synthesise smalle
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from itertools import product
 from pathlib import Path
 
@@ -12,8 +13,12 @@ import pytest
 
 from src.core import BlockType, Circuit, PortSpec
 from src.core.spec import CircuitSpec
+from src.core.types import TIMED
 from src.lattice.quotient import Lattice, isolation_check, tiled_simulation_check
-from src.physics.adversarial import attack_pulsed, toggle_reference
+from src.meta_agent.task import Task
+from src.physics.adversarial import (Attacker, Engine, attack_pulsed, integrator_reference, latch_reference,
+                                     toggle_reference)
+from src.solver.anneal import Found
 from src.solver.cpsat_fsm import (Pulse, check_layout, diagnose_fsm, fsm_problem, problem_from_spec, resynthesize,
                                   stack_problem)
 from src.solver.cpsat_lattice import finite_stack, periodic
@@ -23,6 +28,8 @@ from src.verifier import explicit as ex
 from src.verifier import z3_closure as zc
 
 DATA = Path(__file__).parent / "data"
+ROOT = Path(__file__).parents[1]
+RESULTS = ROOT / "results/phase3"
 ON = 15
 Q_BY_STATE = {0: {"Q": ex.is_off}, 1: {"Q": ex.is_on}}
 LOGIC = ("SOLID", "DUST", "TORCH", "REPEATER:1")
@@ -229,10 +236,57 @@ def test_benchmark_3_1_attack():
 
 
 # ------------------------------------------------------------------------------------------------
-# Benchmark 3.2: 16-level memory cell
+# Benchmarks 3.2 and 3.3: published designs of the 16-level memory cell and the up/down integrator
 # ------------------------------------------------------------------------------------------------
+def designs(task: str) -> list:
+    files = sorted((RESULTS / task / "designs").glob("*_v*[0-9].json"))
+    assert files, f"no published design for {task}"
+    return files
 
 
-# ------------------------------------------------------------------------------------------------
-# Benchmark 3.3: up/down integrator
-# ------------------------------------------------------------------------------------------------
+def published(path: Path) -> tuple[Task, Found, dict]:
+    task = Task.of(CircuitSpec.from_yaml(ROOT / "configs/benchmarks" / f"{path.parents[1].name}.yaml"))
+    c = Circuit.from_json(path.read_text(encoding="utf-8"))
+    return task, Found(c, *ports_from_metadata(c)), c.metadata
+
+
+@pytest.mark.parametrize("path", designs("hex_memory") + designs("analog_updown_integrator"), ids=lambda p: p.stem)
+def test_analog_design_is_proved_twice(path):
+    """Every reachable state under every update order, and by induction over the 16 levels with Z3."""
+    task, f, meta = published(path)
+    v = task.verify(f, tuple(meta["dims"]), meta["tiling"])
+    assert v.ok, v.reason
+    assert v.latency_gt == meta["metrics"]["max_latency_gt"]
+    r = task.prove(f, v.settle_gt)
+    assert r.ok, r
+    part = next(c for c in sorted(f.circuit.blocks) if f.circuit.get(c).block_type in TIMED)
+    broken = replace(f, circuit=without(f.circuit, part))
+    assert not task.verify(broken, tuple(meta["dims"]), meta["tiling"]).ok
+
+
+@pytest.mark.parametrize("path", designs("hex_memory"), ids=lambda p: p.stem)
+def test_hex_memory_attack(path):
+    """Writes of all widths from the task file on two simulators, levels at random, data changing while closed."""
+    task, f, _ = published(path)
+    ref = latch_reference("D", "WE", "Q")
+    pulses = [{"D": d, "WE": ON} for d in (0, 1, 7, 8, 14, 15)]
+    lo, hi = task.spec.fsm.transitions[0].input_waveforms[0].pulse_widths_gt
+    r = attack_pulsed(f.circuit, f.inputs, f.outputs, ref, pulses, task.settle, (1, 2, 4, lo, 13, hi, 30), (lo, hi),
+                      soak_length=30)
+    assert not r.failures
+
+
+@pytest.mark.parametrize("path", designs("analog_updown_integrator"), ids=lambda p: p.stem)
+def test_integrator_counts_periods(path):
+    """Holding an input for k periods moves the level by k, up to the ends of the scale, and both inputs together
+    leave it alone: every start level and every k, on the port of the game code."""
+    task, f, _ = published(path)
+    ref = integrator_reference("UP", "DN", "Q", task.step, task.reset)
+    a = Attacker(f.circuit, f.inputs, f.outputs, ref, task.settle, [Engine("game", origin=(3, 0, 5)), Engine("simulator", 1)])
+    rest = ({"UP": 0, "DN": 0}, task.settle)
+    for level in range(16):
+        walk = [({"DN": ON}, 16 * task.step), rest, ({"UP": ON}, level * task.step or 1), rest]
+        for k in (1, 2, 5, 16):
+            walk += [({"UP": ON, "DN": ON}, k * task.step), rest, ({"UP": ON}, k * task.step), rest,
+                     ({"DN": ON}, k * task.step), rest]
+        assert (bad := a.run(walk, f"level {level}")) is None, bad

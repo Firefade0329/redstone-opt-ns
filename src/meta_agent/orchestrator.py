@@ -96,10 +96,22 @@ class Known:
     #: exact placement: box and stacking -> seconds spent without an answer, or NO_FIT
     fits: dict[str, float] = field(default_factory=dict)
 
+    def may_fit(self, box: Sequence[int], tiling: Stacking, linked: bool) -> bool:
+        return self.fits.get(place_name(box, tiling)) != NO_FIT and (linked or width_allows(self.net, tiling))
+
     @property
     def tolerant(self) -> bool:
         """Works for nearly all wire lengths and update orders, so it is far easier to place."""
         return self.net.tolerance >= .9
+
+
+def width_allows(net: Netlist, tiling: Stacking) -> bool:
+    """False if the network needs parts across a stack that is too narrow for them. A repeater is locked by a part
+    that points at its side; that part, the cell behind it and the repeater are three cells in a row, so less than
+    three blocks per slice leave one of them to a neighbour. One block per slice leaves no side at all."""
+    if tiling["kind"] == "none" or tiling["pitch"] > 2:
+        return True
+    return not any(side and (kind == "REPEATER" or tiling["pitch"] == 1) for kind, _, _, _, side, _ in net.parts)
 
 
 def recipe(net: Netlist) -> tuple[str, ...]:
@@ -316,7 +328,7 @@ class OfflineArchitect:
             aim = .85 * limit if best else min(size * self.ROOMY * 1.1 ** misses, 400)
             some = [(box, t) for box, t in geometries(v.task) if volume(box, t) < limit
                     and not any(x.covers(box, t, cap) for x in v.impossible)
-                    and any(k.fits.get(place_name(box, t)) != NO_FIT for k in nets)]
+                    and any(k.may_fit(box, t, bool(v.task.link)) for k in nets)]
             if not some:
                 continue
 
@@ -633,23 +645,25 @@ class Orchestrator:
 
     def _search(self, p: Proposal, seconds: float) -> list[Known]:
         task, runs = self.task, self.runs()
-        how: dict[str, Any] = dict(kinds=task.kinds, max_loss=task.max_loss, consts=task.consts, seconds=seconds,
-                                   threads=self.threads, seed=self.seed + 1 + len(self.records), want=4000, slack=3,
+        pitch = 0 if task.link else wanted_pitch(task)
+        # half of the time for networks that a narrow stack has room for (see ``width_allows``)
+        special = [{"no_side": True}] if pitch == 1 else [{"no_lock": True}] if pitch == 2 and task.spec.fsm else []
+        how: dict[str, Any] = dict(kinds=task.kinds, max_loss=task.max_loss, consts=task.consts,
+                                   seconds=seconds / (1 + len(special)), threads=self.threads, seed=self.seed + 1 + len(self.records), want=4000, slack=3,
                                    w_yield=2 if "level" in task.modes.values() else 6, t_hi=6, t_lo=.5, sweep=200_000)
         if p.slow:
             how |= dict(t_lo=.3, sweep=600_000)
-        if wanted_pitch(task) == 1:                        # the sides of a part belong to the neighbouring slices
-            how["no_side"] = True
         if p.sketch:
             s = check_sketch(p.sketch, task)
             nets = dsl.fill(s, runs, task.modes, **how)
             origin = f"from sketch ({p.author})"
         else:
-            nets = search_netlists(p.parts, task.ins, {q: task.modes[q] for q in task.outs}, runs, **how)
+            nets = [n for x in [{}, *special]
+                    for n in search_netlists(p.parts, task.ins, {q: task.modes[q] for q in task.outs}, runs, **how, **x)]
             origin = "from scratch"
         have, new = {_id(k.net) for k in self.known}, []
         tolerant = [n for n in nets if n.tolerance >= .9]
-        for n in tolerant[:400] if len(tolerant) >= 10 else sorted(nets, key=lambda n: -n.tolerance)[:150]:
+        for n in tolerant[:800] if len(tolerant) >= 10 else sorted(nets, key=lambda n: -n.tolerance)[:150]:
             if _id(n) not in have:
                 have.add(_id(n))
                 latency, _ = task.measure(lambda order, seed, n=n: dsl.netlist_simulator(n, order, seed), 1)
@@ -671,7 +685,8 @@ class Orchestrator:
         box, tiling = p.box or sk.box, p.tiling or (sk and sk.tiling) or dict(NO_TILING)
         rec["box"], rec["tiling"] = box, tiling
         doubt = Counter(tuple(r["unproved_recipe"]) for r in self.records if r.get("unproved_recipe"))
-        return lambda: placeable(filter(mine, self.known), p.max_latency_gt, None if p.sketch else p.parts, doubt), \
+        fits = lambda k: mine(k) and k.may_fit(box, tiling, bool(self.task.link))  # noqa: E731
+        return lambda: placeable(filter(fits, self.known), p.max_latency_gt, None if p.sketch else p.parts, doubt), \
             box, tiling, sk
 
     @staticmethod
@@ -690,8 +705,7 @@ class Orchestrator:
         fixed = {c: [b] for c, b in sk.fixed.items()} if sk else None
         count: Counter[str] = Counter()
         with multiprocessing.get_context("fork").Pool(self.threads) as pool:
-            nets = self._sound(pool, lambda: [k for k in listed() if k.fits.get(name) != NO_FIT], 4 * self.threads,
-                               end - p.seconds / 2, rec)
+            nets = self._sound(pool, listed, 4 * self.threads, end - p.seconds / 2, rec)
             nets.sort(key=lambda k: k.fits.get(name, 0.0))
             jobs = [(i, k.net, box, ins, outs, dict(tiling), dict(
                 link=task.link if stacked else None, exact=bool(k.net.slack) or task.analog_out, domains=fixed,

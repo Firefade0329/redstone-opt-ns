@@ -377,8 +377,9 @@ def netlist_simulator(n: Netlist, order: str = "fifo", seed: int = 0) -> StaticR
     return StaticRedstoneSimulator.from_netlist(flat_netlist(n), order, seed)
 
 
-def mismatches(sim: StaticRedstoneSimulator, runs: Sequence[Run], modes: Mapping[str, str]) -> list[str]:
-    """Where the outputs differ from what the runs expect ("bool" on/off, "level" exact, "toggle" flips only)."""
+def mismatches(sim: StaticRedstoneSimulator, runs: Sequence[Run], modes: Mapping[str, str]
+               ) -> list[tuple[int, str]]:
+    """(segment, text) where the outputs differ from what the runs expect ("bool" on/off, "level" exact, "toggle" flips only)."""
     bad = []
     for r in runs:
         sim.reset(dict(r.init))
@@ -396,7 +397,7 @@ def mismatches(sim: StaticRedstoneSimulator, runs: Sequence[Run], modes: Mapping
                 else:
                     ok = got[q] == want if modes[q] == "level" else (got[q] > 0) == (want > 0)
                 if not ok:
-                    bad.append(f"segment {k} ({dict(seg.levels)} for {seg.gt} gt): {q} is {got[q]}, expected {want}")
+                    bad.append((k, f"after {dict(seg.levels)} for {seg.gt} gt, {q} is {got[q]} and not {want}"))
     return bad
 
 

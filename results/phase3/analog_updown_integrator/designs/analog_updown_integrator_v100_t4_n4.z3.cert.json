@@ -1,0 +1,999 @@
+{
+  "format": 1,
+  "circuit_name": "integrator",
+  "circuit_sha256": "fb87dd95347c713ee035ba15d1e7913b9426af50150d783dfd5b55fa7cdfba82",
+  "circuit": {
+    "name": "integrator",
+    "blocks": [
+      [
+        0,
+        0,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        0,
+        4,
+        "RS_BLOCK",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        1,
+        "RS_BLOCK",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        3,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        0,
+        "RS_BLOCK",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        3,
+        "COMP_SUB",
+        "S",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        2,
+        "COMP_SUB",
+        "N",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        3,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        3,
+        "COMP_SUB",
+        "W",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        1,
+        "REPEATER",
+        "W",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        4,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        3,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        1,
+        "RS_BLOCK",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        0,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        0,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        1,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        1,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        1,
+        4,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        2,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        2,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        2,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        2,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        2,
+        4,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        4,
+        3,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ]
+    ],
+    "metadata": {
+      "tiling": {
+        "kind": "none"
+      },
+      "netlist": {
+        "parts": [
+          [
+            "COMP_SUB",
+            1,
+            [
+              [
+                1,
+                0
+              ],
+              [
+                2,
+                0
+              ]
+            ],
+            14,
+            [
+              [
+                3,
+                0
+              ]
+            ],
+            0
+          ],
+          [
+            "COMP_SUB",
+            1,
+            [
+              [
+                0,
+                0
+              ]
+            ],
+            0,
+            [
+              [
+                5,
+                1
+              ]
+            ],
+            0
+          ],
+          [
+            "REPEATER",
+            1,
+            [
+              [
+                4,
+                0
+              ]
+            ],
+            0,
+            [],
+            0
+          ],
+          [
+            "COMP_SUB",
+            1,
+            [
+              [
+                3,
+                4
+              ],
+              [
+                5,
+                0
+              ]
+            ],
+            14,
+            [
+              [
+                0,
+                0
+              ]
+            ],
+            0
+          ]
+        ],
+        "outs": [
+          [
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "weight": 8.45,
+        "latency_gt": 58,
+        "inputs": [
+          "A",
+          "B"
+        ],
+        "outputs": [
+          "Q"
+        ],
+        "tolerance": 0.0,
+        "slack": [
+          [
+            0,
+            2,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            2,
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            4,
+            3,
+            0,
+            0
+          ],
+          [
+            1,
+            2,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            4,
+            5,
+            0,
+            5
+          ],
+          [
+            3,
+            2,
+            3,
+            1,
+            5
+          ],
+          [
+            3,
+            2,
+            5,
+            0,
+            0
+          ],
+          [
+            3,
+            4,
+            0,
+            0,
+            0
+          ]
+        ],
+        "score": 7.6
+      },
+      "inputs": [
+        {
+          "name": "UP",
+          "coord": [
+            3,
+            2,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        },
+        {
+          "name": "DN",
+          "coord": [
+            4,
+            1,
+            3
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Q",
+          "coord": [
+            2,
+            1,
+            4
+          ],
+          "domain": "analog_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4,
+            5,
+            6,
+            7,
+            8
+          ]
+        }
+      ],
+      "dims": [
+        5,
+        4,
+        5
+      ]
+    }
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "UP",
+        "coord": [
+          3,
+          2,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      },
+      {
+        "name": "DN",
+        "coord": [
+          4,
+          1,
+          3
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "Q",
+        "coord": [
+          2,
+          1,
+          4
+        ],
+        "domain": "analog_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ]
+      }
+    ]
+  },
+  "property": "integrator: +/-1 per 4 gt, all 16 levels, saturating at 0 and 15",
+  "method": "z3 induction over hold periods and pulses",
+  "result": "proved",
+  "reason": "",
+  "assumptions": [
+    "a new pulse starts at least 24 gt after the last one ended",
+    "pulses last k * 4 gt",
+    "game rules as in docs/PHYSICS.md, 1 gt resolution; holds for every order of same-priority ticks and every arrival moment of inputs within a gt",
+    "torch burn-out is not part of this proof"
+  ],
+  "steps": [
+    {
+      "property": "integrator: table 'rest' (16 states) rests with the right outputs",
+      "method": "evaluation",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "integrator: UP: first 4 gt",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "integrator: UP: 4 gt more",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "integrator: UP: release up to 0 gt late",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "integrator: DN: first 4 gt",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "integrator: DN: 4 gt more",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "integrator: DN: release up to 0 gt late",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "integrator: UP and DN together, 4..32 gt in steps of 4",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    }
+  ],
+  "stats": {
+    "min_gap_gt": 24
+  },
+  "z3_version": "5.5.0",
+  "wall_time_s": 1.789,
+  "queries": [
+    {
+      "name": "UP: first 4 gt",
+      "file": "analog_updown_integrator_v100_t4_n4.z3.0.smt2.gz",
+      "sha256": "efdadfbe1e70f6dc1e857a2918175edd7fc1b9bbcc85b065a05826f7ad8299db",
+      "expected": "unsat"
+    },
+    {
+      "name": "UP: 4 gt more",
+      "file": "analog_updown_integrator_v100_t4_n4.z3.1.smt2.gz",
+      "sha256": "7ddb9e96889afda85676f6f74613a3d5a0faabcb21c95efeabe5064627508b4f",
+      "expected": "unsat"
+    },
+    {
+      "name": "UP: release up to 0 gt late",
+      "file": "analog_updown_integrator_v100_t4_n4.z3.2.smt2.gz",
+      "sha256": "e640720eb54faf432e745a9a66f7396ba80df1dba3491c190c923f818aa8b5d4",
+      "expected": "unsat"
+    },
+    {
+      "name": "DN: first 4 gt",
+      "file": "analog_updown_integrator_v100_t4_n4.z3.3.smt2.gz",
+      "sha256": "d2db49b46371eba44d0a853b65b51d9dea16c63d2c9a90b83187db3ff488daae",
+      "expected": "unsat"
+    },
+    {
+      "name": "DN: 4 gt more",
+      "file": "analog_updown_integrator_v100_t4_n4.z3.4.smt2.gz",
+      "sha256": "8f76cba5cca4034fd64d0daa27f6438ce44aec451ab249c77bfd527281a158fd",
+      "expected": "unsat"
+    },
+    {
+      "name": "DN: release up to 0 gt late",
+      "file": "analog_updown_integrator_v100_t4_n4.z3.5.smt2.gz",
+      "sha256": "d6a3d528b580cb87fb2778789e90e7c7b1fa241b2095f16b88d0f286fce0f26a",
+      "expected": "unsat"
+    },
+    {
+      "name": "UP and DN together, 4..32 gt in steps of 4",
+      "file": "analog_updown_integrator_v100_t4_n4.z3.6.smt2.gz",
+      "sha256": "7850c21f06cc7b12954f13f159bff8ec3d01c8ec70e7407c3aae06140cff325a",
+      "expected": "unsat"
+    }
+  ]
+}

@@ -17,7 +17,7 @@ from __future__ import annotations
 import random
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import product
+from math import prod
 from typing import Any
 
 from ..core.circuit import Circuit
@@ -30,15 +30,17 @@ from ..physics.simulator import StaticRedstoneSimulator, tile
 from ..solver.anneal import Found, InPort, OutPort, Run, Segment
 from ..solver.place_route import Netlist
 from ..verifier import explicit, prove_combinational, prove_integrator, prove_latch, prove_pulse_machine
-from ..verifier.explicit import CheckResult, Environment, Move
+from ..verifier.explicit import CheckResult, Environment, Move, TraceStep
 from ..verifier.z3_closure import PulseEdge
-from ..verifier.z3_equiv import ProofResult
-from .dsl import netlist_simulator
+from ..verifier.z3_equiv import ProofResult, listed
+from .dsl import mismatches, netlist_simulator
 
 Levels = Mapping[str, int]
 Tiling = Mapping[str, Any]
 NO_TILING: Tiling = {"kind": "none"}
 MAX_STATES = 400_000
+#: truth tables: inputs keep still for at least this many gt, because constant faster switching burns torches out
+QUIET = 8
 
 
 # ------------------------------------------------------------------------------------------------
@@ -201,9 +203,31 @@ class Task:
             starts = [explicit.state_of(sim)]
         return explicit.check(sim, (), (), self.env(settle), max_states=MAX_STATES, starts=starts)
 
+    def rehearse(self, simulator: Callable[[str, int], StaticRedstoneSimulator], rounds: int) -> CheckResult | None:
+        """Play the plain stimuli first: most wrong circuits fail here, which is far cheaper than a search
+        through all their states."""
+        for k in range(rounds):
+            sim = simulator("random" if k else "fifo", k)
+            for run in self.runs(seed=k):
+                if not (bad := mismatches(sim, [run], self.modes)):
+                    continue
+                last, why = bad[0]
+                sim.reset(dict(run.init))
+                for _ in range(run.settle_gt):
+                    sim.step(dict(run.init))
+                trace = [TraceStep(0, dict(run.init), [], (), sim.outputs())]
+                for s in run.segments[:last + 1]:
+                    for _ in range(s.gt):
+                        sim.step(dict(s.levels))
+                        trace.append(TraceStep(len(trace), dict(s.levels), [], (), sim.outputs()))
+                return CheckResult("refuted", 0, 0, 0, 0.0, why, trace)
+        return None
+
     def explore_fastest(self, simulator: Callable[[str, int], StaticRedstoneSimulator], rounds: int = 3
                         ) -> tuple[CheckResult, int, int]:
         """(result, latency, settle time) with the shortest settle time that holds for every update order."""
+        if r := self.rehearse(simulator, rounds):
+            return r, 0, 0
         latency, settle = self.measure(simulator, rounds)
         if settle > self.settle:
             r = self.explore(simulator("fifo", 0), self.settle)
@@ -322,6 +346,10 @@ class TruthTask(Task):
         self.table = dict(self.rows)
         self.settle = max((r.max_settle_gt or self.spec.max_ticks) for r in self.spec.truth_table)
         self.analog_out = "level" in self.modes.values()
+        #: input vectors that are not in the table never occur (e.g. two rails that are always opposite)
+        self.partial = len(self.rows) < prod(len({x[i] for x, _ in self.rows}) for i in range(len(self.ins)))
+        if self.partial and self.link:
+            raise ValueError("linked slices need a truth table with every combination of the input levels it uses")
 
     def runs(self, seed: int = 0) -> list[Run]:
         """Every row at least twice, in random order: far fewer than all switches between rows."""
@@ -341,9 +369,8 @@ class TruthTask(Task):
     def env(self, settle: int) -> Environment:
         rows = [x for x, _ in self.rows]
         values = [sorted({x[i] for x in rows}) for i in range(len(self.ins))]
-        if len(rows) != len(list(product(*values))):
-            raise ValueError("the truth table must list every combination of the input levels it uses")
-        return explicit.function_env(self.ins, values, self._want, settle, hold=max(self.settle, settle))
+        return explicit.function_env(self.ins, values, self._want, settle, hold=max(self.settle, settle, QUIET),
+                                     only=rows if self.partial else None)
 
     def prove(self, f, settle, timeout_s=60.0):
         """The proof also demands that every part has come to rest, which can take longer than the outputs
@@ -351,6 +378,7 @@ class TruthTask(Task):
         for gt in range(settle + settle % 2, max(settle, self.settle) + 2, 2):
             for steady in ("fixpoint", "reachable"):
                 r = prove_combinational(f.circuit, f.inputs, f.outputs, self.spec.truth_table, gt, steady,
+                                        legal=listed(self.spec.truth_table) if self.partial else None,
                                         timeout_s=timeout_s)
                 if r.ok:
                     return r

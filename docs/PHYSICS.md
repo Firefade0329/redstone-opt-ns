@@ -128,21 +128,21 @@ simulator inputs change at the start of a gt, before the ticks due then; the shu
 
 ## 7. Differences from the original specification
 
-Evidence: **code** = Mojang source lines visible as context in public Paper 1.21.4 / NeoForge 1.20–1.21 patches, as
-collected by the separate rule check; **third party** = independent reimplementations (MCHPRS, Pumpkin) or the
-Minecraft Wiki; **recall** = our knowledge of the game code, no outside source seen. **Nothing here has been measured
-on an official server yet.**
+Evidence: **measured** = seen on the official servers of 1.20.1, 1.20.4, 1.21.1, 1.21.4 and 1.21.11, with the same
+result on all five; **code** = Mojang source lines visible as context in public Paper 1.21.4 / NeoForge 1.20–1.21
+patches; **third party** = independent reimplementations (MCHPRS, Pumpkin) or the Minecraft Wiki. The measurements
+were made in a separate check, outside this repository; see section 8.
 
 | # | Specification | Engine | Evidence | Consequence |
 |---|---|---|---|---|
-| 1 | Torch, repeater, comparator are shift registers, `out(t+D) = f(in(t))` | one pending tick, input re-read when it fires | code (repeater, torch); third party, run by us (all three) | short pulses behave differently; pulse and flip-flop designs found with shift registers may fail in the game |
-| 2 | A lock clears the delay queue | booked tick stays; lost only if still locked when it fires | third party, run by us | an early unlock keeps the original time; a vanished input can still produce a pulse |
-| 3 | All parts step simultaneously | sequential by priority, later parts see earlier results | code (part); third party, run by us | an RS-NOR released on both sides settles instead of flashing; 2 gt repeater pulses vanish at torches and comparators |
+| 1 | Torch, repeater, comparator are shift registers, `out(t+D) = f(in(t))` | one pending tick, input re-read when it fires | measured; code | short pulses behave differently; pulse and flip-flop designs found with shift registers may fail in the game |
+| 2 | A lock clears the delay queue | booked tick stays; lost only if still locked when it fires | measured | an early unlock keeps the original time; a vanished input can still produce a pulse |
+| 3 | All parts step simultaneously | sequential by priority, later parts see earlier results | measured; code (part) | an RS-NOR released on both sides settles instead of flashing; 2 gt repeater pulses vanish at torches and comparators |
 | 4 | Not mentioned: ties | order-dependent circuits are rejected | third party (Mojang bug MC-11193) | solutions work at any position |
-| 5 | Burn-out when on and off edges in 60 gt exceed 7 | 8th turn-off within 60 gt | code (only turn-offs are logged, limit 8, entries older than 60 gt dropped); recall for "8th" rather than "9th" (the wiki says "more than 8") | about twice as many toggles allowed. "At most 7 turn-offs in any 61 consecutive gt" is safe under both readings |
-| 6 | Burnt torch stays off for good | retry after 160 gt | code | irrelevant for accepted circuits |
-| 7 | Redstone block cuts diagonal dust | it does not (not a conductor) | code (conductor test); third party, run by us | levels are unchanged, but the shape of the dust and so the blocks it powers can differ |
-| 8 | No repeater or comparator on glass | allowed | third party (wiki, since 1.14) | more layouts are legal |
+| 5 | Burn-out when on and off edges in 60 gt exceed 7 | 8th turn-off within 60 gt | measured: turn-offs only, the 8th one, 60 gt apart still counts and 61 does not | about twice as many toggles allowed |
+| 6 | Burnt torch stays off for good | retry after 160 gt | measured; code | irrelevant for accepted circuits |
+| 7 | Redstone block cuts diagonal dust | it does not (not a conductor) | measured; code (conductor test) | levels are unchanged, but the shape of the dust and so the blocks it powers can differ |
+| 8 | No repeater or comparator on glass | allowed | measured; wiki (since 1.14) | more layouts are legal |
 | 9 | Dust blockstate not discussed | all four sides must be written when exporting | third party | dust saved with default sides is a dot and stops powering its neighbours |
 
 Everything else in the specification's rule tables (strong/weak power, decay, the 16 pointing masks, one-way glass and
@@ -157,6 +157,13 @@ slabs, comparator formulas and side inputs, `facing` on export) agrees with the 
 | Case file written separately from the same sources, `tests/data/redstone_cases.json` | 91 cases, same four set-ups | all pass |
 | Event simulator against `vanilla.py`, `tests/test_simulator_fuzz.py` | 7,200 random seeds per run, 3 world positions, every gt | no mismatch on order-independent runs |
 | Event simulator against MCHPRS commit 3c93c33, `scripts/oracle/` | 3,000 random lever-driven circuits with activity, about 63 steps of 2 gt each | no mismatch |
+| **Official servers**, five versions | the 91 cases of the case file in 8 orientations each | all as predicted |
+| **Official servers** against the model in `tests/measured_model.py` | 3,000 random lever-driven circuits, every gt | no mismatch |
+| Event simulator against `tests/measured_model.py`, `tests/test_measured_model.py` | 5,000 random circuits per run, every gt; also every published design | no mismatch |
 
-Weak points: `simulator.py` and `vanilla.py` were written by the same author, and MCHPRS has no burn-out and no odd
-gt. Sections on burn-out and on 1 gt offsets therefore rest on the code reading alone.
+The official-server evidence reaches the engine in two ways: directly through the 91 cases, which are
+part of the test suite, and through the measured model, a third implementation by another author. What this does **not**
+show is that every possible layout behaves as computed.
+
+Not measured: importing a `.litematic` with a mod, levers pulled by hand (the tests set them by command), and the
+"Redstone Experiments" data pack.

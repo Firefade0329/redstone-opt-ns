@@ -1,0 +1,13 @@
+[
+ {
+  "name": "hex_memory_v60_t10_n4",
+  "stack_volume": 60,
+  "max_latency_gt": 10,
+  "component_count": 4,
+  "stacking": "free-standing",
+  "provenance": "from scratch",
+  "testbench": true,
+  "z3": "proved",
+  "search": "proved"
+ }
+]

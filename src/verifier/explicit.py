@@ -391,11 +391,12 @@ def latch_env(data: str, enable: str, out: str, levels: Sequence[int], widths: t
 
 
 def function_env(ports: Sequence[str], values: Sequence[Sequence[int]], fn: Callable[..., Requirement],
-                 settle: int, hold: int | None = None) -> Environment:
+                 settle: int, hold: int | None = None, only: Sequence[Levels] | None = None) -> Environment:
     """Combinational logic: any input vector may follow any other once the last one was held for
-    ``hold`` gt (default: ``settle``; smaller values also throw glitches at the circuit)."""
+    ``hold`` gt (default: ``settle``; smaller values also throw glitches at the circuit). ``only`` lists the input
+    vectors that occur, if not all of them do."""
     import itertools
-    vectors = list(itertools.product(*values))
+    vectors = list(only or itertools.product(*values))
     want = {v: _req(fn(*v)) for v in vectors}
     hold = settle if hold is None else hold
     cap = max(settle, hold)

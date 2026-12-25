@@ -23,8 +23,9 @@ from src.meta_agent import prompts
 from src.meta_agent.pareto_archive import METRICS, Design, ParetoArchive
 from src.meta_agent.task import IntegratorTask, LatchTask, PulseTask, Task, TruthTask, part_count, stack_volume
 from src.solver import cutting_planes as cp
-from src.solver.anneal import Found, Run, Segment
+from src.solver.anneal import Found, InPort, OutPort, Run, Segment
 from src.solver.cpsat_lattice import periodic
+from src.solver.cpsat_layout import embed
 from src.solver.cpsat_physics import Problem, SteadyCase, check_steady
 from src.solver.lns import ports_from_metadata
 from src.verifier import recheck_certificate
@@ -50,7 +51,7 @@ STACK3 = {"kind": "shift", "pitch": 3, "dy": 0, "dz": 0}
 # ------------------------------------------------------------------------------------------------
 # task files
 # ------------------------------------------------------------------------------------------------
-KINDS = {"half_adder": TruthTask, "xor": TruthTask, "full_adder_slice": TruthTask, "t_flip_flop": PulseTask,
+KINDS = {"half_adder": TruthTask, "half_adder_dual_rail": TruthTask, "xor": TruthTask, "full_adder_slice": TruthTask, "t_flip_flop": PulseTask,
          "ab_t_flip_flop": PulseTask, "ripple_counter_slice": PulseTask, "mod4_counter": PulseTask,
          "hex_memory": LatchTask, "analog_updown_integrator": IntegratorTask}
 
@@ -70,6 +71,46 @@ def test_task_files(name, tmp_path):
     assert any(seg.expect for r in runs for seg in r.segments)
     assert all(set(seg.levels) == set(task.ins) for r in runs for seg in r.segments)
     assert s.name in prompts.task_text(task) and task.bounds()
+
+
+def test_rails_that_never_agree():
+    """Input vectors that the table leaves out never occur, in the exhaustive check and in the proof. Asked for
+    all sixteen vectors the same circuit fails."""
+    c = Circuit.from_json((ROOT / "results/phase2/half_adder_dual_rail_1rt.json").read_text())
+    f, s = Found(c, *ports_from_metadata(c)), spec("half_adder_dual_rail")
+    task = Task.of(s)
+    v = task.verify(f, (3, 3, 4))
+    assert v.ok and v.latency_gt == 2
+    assert task.prove(f, v.settle_gt).ok
+    rows = [s.truth_table[0].model_copy(update={
+        "inputs": dict(zip(task.ins, x)), "outputs": {"S": x[0] ^ x[1], "C": x[0] & x[1]}})
+        for x in product((0, ON), repeat=4)]
+    every = Task.of(s.model_copy(update={"truth_table": rows}))
+    assert not every.verify(f, (3, 3, 4)).ok
+    assert not every.prove(f, v.settle_gt).ok
+
+
+def test_failed_rehearsal_is_a_counterexample():
+    """A circuit that already fails the plain stimuli is not searched state by state."""
+    f, task = stored_tff(), Task.of(spec("t_flip_flop"))
+    torch = next(v for v, b in f.circuit.blocks.items() if b.block_type is BlockType.TORCH)
+    broken = replace(f, circuit=Circuit(blocks={v: b for v, b in f.circuit.blocks.items() if v != torch}))
+    v = task.verify(broken, (3, 4, 6), STACK3)
+    assert not v.ok and v.result.states == 0
+    net = dsl.network_of(f.circuit, f.inputs, f.outputs)
+    assert dsl.behaves(net, [v.counterexample], task.modes)
+
+
+def test_narrow_stacks_have_no_room_for_locks():
+    """The rule that spares the search hopeless boxes agrees with exact placement."""
+    net, two = dsl.parse(TFF_SKETCH).netlist(), {**STACK3, "pitch": 2}
+    assert orc.width_allows(net, STACK3) and not orc.width_allows(net, two)
+    ins, outs = [InPort("CLK", None)], [OutPort("Q", "toggle", None)]
+    assert embed(net, (2, 3, 5), ins, outs, two, time_limit=60).status == "INFEASIBLE"
+    free = dsl.parse("sketch s\nin A\nout Q\nx = not(A)\ny = not(x)\nQ = y").netlist()
+    assert all(orc.width_allows(free, {**STACK3, "pitch": p}) for p in (1, 2, 3))
+    side = dsl.parse("sketch s\nin A B\nout Q\nx = (A) - (B)\nQ = x").netlist()
+    assert [orc.width_allows(side, {**STACK3, "pitch": p}) for p in (1, 2, 3)] == [False, True, True]
 
 
 # ------------------------------------------------------------------------------------------------
