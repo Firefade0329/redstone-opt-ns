@@ -18,4 +18,4 @@ Known limits of MCHPRS, handled by the script: it steps in units of 2 gt (levers
 has no torch burn-out (runs with a burnt torch are skipped). Position-dependent dust order differs from the
 game (it uses the RedstoneWireTurbo algorithm), which cannot matter for order-independent runs.
 
-Last result (MCHPRS commit 3c93c33): see `docs/PHYSICS.md`, section "Evidence".
+Last result (MCHPRS commit 3c93c33): see `docs/PHYSICS.md`, section 8.

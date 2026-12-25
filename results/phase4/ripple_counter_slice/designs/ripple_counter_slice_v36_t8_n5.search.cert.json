@@ -1,0 +1,316 @@
+{
+  "format": 1,
+  "circuit_name": "ripple_counter_slice",
+  "circuit_sha256": "6aadfb1f6c1872aec6d1ba6d5634135e1ecccdf8403dc073023b4eb560cd6c41",
+  "circuit": {
+    "name": "ripple_counter_slice",
+    "blocks": [
+      [
+        0,
+        0,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        "COMP_CMP",
+        "E",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        2,
+        "TORCH",
+        "W",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        0,
+        "TORCH",
+        "N",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        1,
+        "REPEATER",
+        "S",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        2,
+        "REPEATER",
+        "E",
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ]
+    ],
+    "metadata": {
+      "dims": [
+        4,
+        3,
+        3
+      ],
+      "tiling": {
+        "kind": "shift",
+        "pitch": 4,
+        "dy": 0,
+        "dz": 0
+      },
+      "metrics": {
+        "stack_volume": 36,
+        "max_latency_gt": 8,
+        "component_count": 5
+      },
+      "provenance": "from scratch",
+      "netlist": "{\"parts\": [[\"REPEATER\", 1, [[1, 0], [5, 0]], 0, [], 0], [\"TORCH\", 1, [[4, 1]], 0, [], 0], [\"TORCH\", 1, [[3, 0]], 0, [], 0], [\"REPEATER\", 1, [[2, 2]], 0, [[0, 0]], 0], [\"COMP_CMP\", 1, [[5, 0]], 0, [], 0]], \"outs\": [[[3, 0]]], \"weight\": 7.4, \"latency_gt\": 6, \"inputs\": [\"CLK\"], \"outputs\": [\"Q\"], \"tolerance\": 1.0, \"slack\": []}",
+      "next_slice": [
+        4,
+        0,
+        0
+      ],
+      "inputs": [
+        {
+          "name": "CLK",
+          "coord": [
+            0,
+            2,
+            1
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Q",
+          "coord": [
+            3,
+            2,
+            1
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": [
+            4,
+            5,
+            6,
+            7,
+            8
+          ]
+        }
+      ]
+    }
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "CLK",
+        "coord": [
+          0,
+          2,
+          1
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "Q",
+        "coord": [
+          3,
+          2,
+          1
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "allowed_blocks": [
+          4,
+          5,
+          6,
+          7,
+          8
+        ]
+      }
+    ]
+  },
+  "property": "ripple_counter_slice: 2-state machine, gap >= 16 gt; outputs final 4 gt after the last input change",
+  "method": "explicit-state search (all reachable states, all update orders)",
+  "result": "proved",
+  "reason": "",
+  "assumptions": [],
+  "steps": [],
+  "stats": {
+    "states": 72,
+    "circuit_states": 24,
+    "transitions": 106,
+    "max_switch_offs_per_torch_in_61_gt": {
+      "(1, 1, 2)": 2,
+      "(2, 1, 0)": 4
+    }
+  },
+  "z3_version": "",
+  "wall_time_s": 0.001,
+  "queries": []
+}

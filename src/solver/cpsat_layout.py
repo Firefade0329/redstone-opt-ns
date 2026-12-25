@@ -1,5 +1,6 @@
 """Exact place and route: does a netlist fit into a box, and where?
 
+Two engines answer that. The small one is in ``cpsat_route``; the one in this file covers every kind of stack.
 The time-dependent model in ``cpsat_physics`` needs one world per instant. Here the behaviour is already
 fixed by the netlist, so one static world per *source* is enough: in the world of part ``p`` only ``p`` is
 on, and a pin has to be powered exactly if the netlist says that it reads ``p``. That covers everything
@@ -28,6 +29,7 @@ from ..core.types import AIR, BlockState, BlockType, Coord, offset_coord
 from .anneal import Found, InPort, OutPort
 from .cpsat_lattice import Placement, Tiling, periodic, single
 from .cpsat_physics import Builder, Encoder, Level, Structure, World, neg, palette_states
+from .cpsat_route import route, supported
 from .place_route import Netlist
 
 T = BlockType
@@ -68,11 +70,20 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
           tiling: Mapping[str, Any] | None = None, *, link: tuple[str, str] | None = None, exact: bool = False,
           wires: Iterable[str] = WIRES, max_run: int = 9,
           domains: Mapping[Coord, Iterable[BlockState]] | None = None,
+          near: Sequence[Coord | None] | None = None, radius: int = 1, engine: str = "labels",
           hint: Found | None = None, time_limit: float = 60.0, workers: int = 1, seed: int = 0,
           params: Mapping[str, Any] | None = None, prune: bool = True, name: str = "embedded") -> EmbedResult:
     """Search the box for blocks whose compiled netlist is ``net``.
 
-    ``link=(output, input)``: the output drives that input of the next copy of the stack."""
+    ``link=(output, input)``: the output drives that input of the next copy of the stack. ``near`` keeps every part
+    within ``radius`` steps per axis of a given cell; ``INFEASIBLE`` then only speaks about that neighbourhood.
+
+    ``engine="labels"`` uses the much smaller model of ``cpsat_route`` wherever it applies, ``"worlds"`` never."""
+    if engine == "labels" and tuple(wires) == WIRES and supported(net, dims, tiling, domains):
+        status, found, stats = route(net, dims, inputs, outputs, tiling, link=link, exact=exact, max_run=max_run,
+                                     domains=domains, near=near, radius=radius, hint=hint, time_limit=time_limit,
+                                     workers=workers, seed=seed, params=params, name=name)
+        return EmbedResult(status, found, stats.pop("cells", {}), stats)
     t0 = time.monotonic()
     n, tiling = len(net.parts), tiling or {"kind": "none"}
     til = stacking(dims, tiling, link is not None)
@@ -95,7 +106,8 @@ def embed(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     at: list[dict[Coord, Any]] = []
     for i, (kind, delay, *_) in enumerate(net.parts):
         fits = lambda q, k=KIND[kind], d=delay: q.block_type is k and (k is not T.REPEATER or q.delay == d)  # noqa: E731
-        spots = {v: b.bool(f"p{i}@{v}") for v in voxels if s.where(v, fits) is not False}
+        spots = {v: b.bool(f"p{i}@{v}") for v in voxels if s.where(v, fits) is not False
+                 and (near is None or near[i] is None or max(abs(x - y) for x, y in zip(v, near[i])) <= radius)}
         if not spots:
             return EmbedResult("INFEASIBLE", stats={"why": f"no room for part {i}"})
         b.model.add_exactly_one(spots.values())

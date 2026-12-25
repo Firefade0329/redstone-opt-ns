@@ -56,6 +56,9 @@ struct LayoutJob {
     /// report how close the best round came
     #[serde(default)]
     verbose: bool,
+    /// also print the cheapest layout of every round that found no solution
+    #[serde(default)]
+    near: bool,
 }
 fn eight() -> u64 { 8 }
 fn w_block() -> f64 { 0.05 }
@@ -608,6 +611,8 @@ fn worker(p: &Prepared, th: u64, stop: &AtomicBool, evals: &AtomicU64, best: &Mu
         }
         let mut cur = s.cost(g, f64::INFINITY).0;
         let mut low = cur;
+        let mut near: Option<(Vec<u8>, Vec<usize>, Vec<usize>)> = None;
+        let mut solved = false;
         let cool = (p.job.t_lo / p.job.t_hi).powf(1.0 / p.job.sweep as f64);
         let mut temp = p.job.t_hi;
         for it in 0..p.job.sweep {
@@ -632,8 +637,12 @@ fn worker(p: &Prepared, th: u64, stop: &AtomicBool, evals: &AtomicU64, best: &Mu
                 continue;
             }
             cur = e;
+            if p.job.near && e < low && 2 * it > p.job.sweep {
+                near = Some((s.world.unit.clone(), s.at.clone(), s.ports.clone()));
+            }
             low = low.min(e);
             if let Some(sol) = sol {
+                solved = true;
                 let mut b = best.lock().unwrap();
                 if e < b.0 - 1e-9 {
                     b.0 = e;
@@ -647,6 +656,11 @@ fn worker(p: &Prepared, th: u64, stop: &AtomicBool, evals: &AtomicU64, best: &Mu
                 }
             }
         }
+        if let (false, Some((unit, at, ports))) = (solved, near) {
+            let cells = |v: &[usize]| format!("{:?}", v.iter().map(|&v| p.geo.coord(v)).collect::<Vec<_>>());
+            println!("{{\"near\":{low:.3},\"netlist\":{gi},\"parts\":{},\"ports\":{},\"blocks\":[{}]}}", cells(&at),
+                     cells(&ports), blocks_json(p, &unit));
+        }
         score[gi] = score[gi].min(low);
         if p.job.verbose {
             eprintln!("thread {th} netlist {gi} lowest {low:.1}");
@@ -654,7 +668,7 @@ fn worker(p: &Prepared, th: u64, stop: &AtomicBool, evals: &AtomicU64, best: &Mu
     }
 }
 
-fn to_json(p: &Prepared, unit: &[u8], ports: &[usize], s: &Solution, e: f64, stats: &str) -> String {
+fn blocks_json(p: &Prepared, unit: &[u8]) -> String {
     let mut blocks = vec![];
     for (v, &b) in unit.iter().enumerate() {
         if b != AIR {
@@ -663,6 +677,10 @@ fn to_json(p: &Prepared, unit: &[u8], ports: &[usize], s: &Solution, e: f64, sta
             blocks.push(format!("[{},{},{},\"{}\",\"{}\",{},0]", c[0], c[1], c[2], t, d, k));
         }
     }
+    blocks.join(",")
+}
+
+fn to_json(p: &Prepared, unit: &[u8], ports: &[usize], s: &Solution, e: f64, stats: &str) -> String {
     let at = |names: &[PortJob], cells: &[usize]| {
         names.iter().zip(cells).map(|(n, &v)| {
             let c = p.geo.coord(v);
@@ -670,5 +688,5 @@ fn to_json(p: &Prepared, unit: &[u8], ports: &[usize], s: &Solution, e: f64, sta
         }).collect::<Vec<_>>().join(",")
     };
     format!("{{\"cost\":{:.3},\"latency_gt\":{},\"inputs\":{{{}}},\"outputs\":{{{}}},\"blocks\":[{}],{}}}", e, s.latency,
-            at(&p.job.inputs, ports), at(&p.job.outputs, &s.out), blocks.join(","), stats)
+            at(&p.job.inputs, ports), at(&p.job.outputs, &s.out), blocks_json(p, unit), stats)
 }

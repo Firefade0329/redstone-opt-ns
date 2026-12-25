@@ -1,0 +1,26 @@
+[
+ {
+  "name": "ripple_counter_slice_v36_t8_n5",
+  "stack_volume": 36,
+  "max_latency_gt": 8,
+  "component_count": 5,
+  "stacking": "every 4 blocks",
+  "provenance": "from scratch",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved"
+ },
+ {
+  "name": "ripple_counter_slice_v48_t4_n5",
+  "stack_volume": 48,
+  "max_latency_gt": 4,
+  "component_count": 5,
+  "stacking": "every 4 blocks",
+  "provenance": "from scratch",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved"
+ }
+]

@@ -1,0 +1,401 @@
+{
+  "format": 1,
+  "circuit_name": "ripple_counter_slice",
+  "circuit_sha256": "928228962c22731b8063b7647b7e688de92e2cfc74e0345f3dfca124e1a66355",
+  "circuit": {
+    "name": "ripple_counter_slice",
+    "blocks": [
+      [
+        0,
+        0,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        0,
+        "TORCH",
+        "N",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        2,
+        "TORCH",
+        "S",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        3,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        1,
+        "COMP_SUB",
+        "S",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        2,
+        "REPEATER",
+        "E",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        3,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        0,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        2,
+        "REPEATER",
+        "S",
+        1,
+        0
+      ],
+      [
+        3,
+        1,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ]
+    ],
+    "metadata": {
+      "dims": [
+        4,
+        3,
+        5
+      ],
+      "tiling": {
+        "kind": "shift",
+        "pitch": 4,
+        "dy": 0,
+        "dz": 0
+      },
+      "metrics": {
+        "stack_volume": 48,
+        "max_latency_gt": 4,
+        "component_count": 5
+      },
+      "provenance": "from scratch",
+      "netlist": "{\"parts\": [[\"REPEATER\", 1, [[5, 1]], 0, [[2, 0]], 0], [\"TORCH\", 1, [[0, 0], [4, 0]], 0, [], 0], [\"REPEATER\", 1, [[4, 0]], 0, [[3, 0]], 0], [\"COMP_SUB\", 1, [[5, 0]], 0, [], 0], [\"TORCH\", 1, [[1, 0], [5, 0]], 0, [], 0]], \"outs\": [[[1, 0]]], \"weight\": 8.55, \"latency_gt\": 4, \"inputs\": [\"CLK\"], \"outputs\": [\"Q\"], \"tolerance\": 1.0, \"slack\": []}",
+      "next_slice": [
+        -4,
+        0,
+        0
+      ],
+      "inputs": [
+        {
+          "name": "CLK",
+          "coord": [
+            3,
+            1,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Q",
+          "coord": [
+            0,
+            1,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "allowed_blocks": null
+        }
+      ]
+    }
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "CLK",
+        "coord": [
+          3,
+          1,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "Q",
+        "coord": [
+          0,
+          1,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false
+      }
+    ]
+  },
+  "property": "ripple_counter_slice: 2-state machine closed under input pulses",
+  "method": "z3 induction over pulses",
+  "result": "proved",
+  "reason": "",
+  "assumptions": [
+    "at least 16 gt between the end of one pulse and the start of the next",
+    "game rules as in docs/PHYSICS.md, 1 gt resolution; holds for every order of same-priority ticks and every arrival moment of inputs within a gt",
+    "torch burn-out is not part of this proof"
+  ],
+  "steps": [
+    {
+      "property": "ripple_counter_slice: table 'rest' (2 states) rests with the right outputs",
+      "method": "evaluation",
+      "result": "proved",
+      "reason": ""
+    },
+    {
+      "property": "ripple_counter_slice: pulse on CLK, 4..20 gt wide, settled 16 gt after it",
+      "method": "z3/symbolic execution",
+      "result": "proved",
+      "reason": ""
+    }
+  ],
+  "stats": {
+    "states": 2,
+    "min_gap_gt": 16,
+    "notes": [
+      "pulses on CLK may be arbitrarily long (>= 4 gt)"
+    ]
+  },
+  "z3_version": "5.5.0",
+  "wall_time_s": 0.569,
+  "queries": [
+    {
+      "name": "pulse on CLK, 4..20 gt wide, settled 16 gt after it",
+      "file": "ripple_counter_slice_v48_t4_n5.z3.0.smt2.gz",
+      "sha256": "5b3249dd6ac273dfff2a01496c34e969b65752d3b40f5517df98fe1437642c5a",
+      "expected": "unsat"
+    }
+  ]
+}

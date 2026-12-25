@@ -185,9 +185,11 @@ class PlaceJob:
     options: Mapping[str, Any] = field(default_factory=dict)
 
 
-def place(job: PlaceJob, name: str = "placed", log: list[str] | None = None) -> list[Found]:
+def place(job: PlaceJob, name: str = "placed", log: list[str] | None = None,
+          near: list[dict[str, Any]] | None = None) -> list[Found]:
     """Layouts with the behaviour of one of the netlists, cheapest last. With the option ``verbose`` the lowest
-    cost of every round goes to ``log``; a missing connection costs 5."""
+    cost of every round goes to ``log``; a missing connection costs 5. ``near`` receives the cheapest incomplete
+    layout of every round: ``near`` (cost), ``netlist``, cells of the ``parts`` and ``ports``, ``blocks``."""
     ins, outs = [p.name for p in job.inputs], [p.name for p in job.outputs]
     data: dict[str, Any] = {
         "dims": list(job.dims), "tiling": dict(job.tiling), "palette": dict(job.palette),
@@ -196,11 +198,14 @@ def place(job: PlaceJob, name: str = "placed", log: list[str] | None = None) -> 
         "outputs": [{"name": p.name, "cells": _cells(p.cells), "mode": p.mode, "dust_only": p.dust_only}
                     for p in job.outputs],
         "runs": runs_json(job.runs, ins, outs), "seconds": job.seconds, "threads": job.threads, "seed": job.seed,
-        "sweep": 200_000, "t_hi": 8, "t_lo": 0.5, **job.options}
+        "sweep": 200_000, "t_hi": 8, "t_lo": 0.5, "near": near is not None, **job.options}
     if job.link:
         data["link"] = [[outs.index(job.link[0]), ins.index(job.link[1])]]
     res = []
     for o in _call("layout", data, log):
+        if "near" in o:
+            near.append(o)  # type: ignore[union-attr]
+            continue
         f = _parse(o, (*job.inputs, *job.outputs), name)
         f.stats["netlist"] = o["netlist"]
         res.append(f)

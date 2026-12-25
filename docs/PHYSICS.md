@@ -1,169 +1,150 @@
-# Redstone rules used by the engine
+# 引擎使用的红石规则
 
-Target: Minecraft Java 1.20–1.21.x with the default wire algorithm (the optional "Redstone Experiments" data
-pack of 1.21.2+ is not modelled). No pistons, observers, containers or entities. One time step is one game
-tick (gt); 1 redstone tick = 2 gt.
+对象：Minecraft Java 版 1.20–1.21.x，默认的红石粉算法（1.21.2 起可选的“红石实验”数据包不在内）。
+没有活塞、侦测器、容器和实体。时间步长 1 游戏刻（gt），1 红石刻（rt）= 2 gt。
 
-Tunable facts live in `configs/physics_java_1_21.yaml`. Two implementations share only the config, the
-placement check and the port rules:
+可调的参数在 `configs/physics_java_1_21.yaml`。有两套实现，只共用参数、放置检查和端口规则：
 
-| Module | Role |
+| 模块 | 作用 |
 |---|---|
-| `src/physics/rules.py` + `simulator.py` | Resolves the layout once into a signal graph, then runs it event by event. Used by everything else. |
-| `src/physics/vanilla.py` | Block-by-block port of the game code with the game's own update order. Slow second opinion. |
+| `src/physics/rules.py` + `simulator.py` | 先把摆法解析成信号图，再按事件推进。其他所有模块都用它 |
+| `src/physics/vanilla.py` | 逐方块移植游戏代码，更新顺序也照搬。慢，用来核对 |
 
-## 1. Blocks
+## 1. 方块
 
-Axes: +x east, +y up, +z south. `direction` is the **output** side of a repeater or comparator (the game's
-`facing` is the opposite) and points away from the host for a torch.
+坐标轴：+x 东，+y 上，+z 南。中继器、比较器的 `direction` 指**输出**方向（游戏里的 `facing` 相反）；火把的 `direction` 背向所附着的方块。
 
-| Block | Conductor | Notes |
+| 方块 | 导电 | 说明 |
 |---|---|---|
-| `SOLID`, `TARGET` | yes | can be powered; cuts diagonal dust; dust also connects to `TARGET` |
-| `GLASS`, `SLAB_TOP` | no | carries parts, never holds power |
-| `RS_BLOCK` | no | constant source of 15; does not power neighbouring blocks |
+| `SOLID`、`TARGET` | 是 | 能被充能；压断斜向红石粉；红石粉还会主动连向 `TARGET` |
+| `GLASS`、`SLAB_TOP` | 否 | 能放元件，不带电 |
+| `RS_BLOCK` | 否 | 恒定输出 15，不给旁边的方块充能 |
 
-Placement: dust, repeaters and comparators stand on any of the five blocks above. Torches need `SOLID` or
-`TARGET` as host. (The game accepts more hosts; those torches are constant, so the engine leaves them out.)
+放置：红石粉、中继器、比较器可以放在上面五种方块的任何一种上。火把要附着在 `SOLID` 或 `TARGET` 上。
+（游戏允许更多附着物，但那样的火把永远亮着，没有用处，所以不考虑。）
 
-## 2. Dust
+## 2. 红石粉
 
-**Connections.** Dust connects towards a horizontal neighbour cell `u` if
-- `u` holds dust, a torch, a redstone block, a target or a comparator (any side), or a repeater whose axis runs along that direction;
-- dust lies on top of `u` and the cell above this dust is not a conductor (climbing);
-- dust lies below `u` and `u` is not a conductor (descending).
+**连接。** 红石粉朝水平方向的邻格 `u` 连接，条件是下面任意一条：
+- `u` 是红石粉、火把、红石块、标靶、比较器（任意一侧），或者轴线与该方向一致的中继器；
+- `u` 上面有红石粉，并且本格上方不是导电方块（往上爬）；
+- `u` 下面有红石粉，并且 `u` 不是导电方块（往下走）。
 
-**Pointing.** Dust points in every connected direction. With connections on one axis only it is a straight
-line and points both ways along it. With none it is a cross (all four ways), or, if `dust_dot` is set, a dot
-that points nowhere.
+**指向。** 红石粉指向每个有连接的方向。只在一条轴线上有连接时是直线，两头都指。完全没有连接时是十字（四面都指）；
+设置了 `dust_dot` 时是一个点，哪边都不指。
 
-**Level.** `level = max(direct sources, best feeding dust − 1, 0)`, solved instantly. Direct sources on any of
-the six sides: lit torch, redstone block, repeater/comparator pointing at the dust, and *strongly* powered
-conductors. A feeding dust is
-- any dust on the same level next to it;
-- the dust one up, if its support is a conductor and nothing conductive is above the lower dust;
-- the dust one down, if the cell above that dust is not a conductor.
+**强度。** `强度 = max(直接信号源, 最强的供电红石粉 − 1, 0)`，瞬间算完。直接信号源来自六个面：亮着的火把、红石块、
+正对着它的中继器或比较器、**强充能**的导电方块。能给它供电的红石粉有：
+- 同一层紧挨着的；
+- 高一格的，前提是它脚下是导电方块，并且低处红石粉上方没有导电方块；
+- 低一格的，前提是低处那格红石粉上方不是导电方块。
 
-So a signal climbs over glass, top slabs and redstone blocks but never comes down from them.
+所以信号能顺着玻璃、上半砖、红石块往上爬，但下不来。
 
-## 3. Power in conductors
+## 3. 方块充能
 
-- **Strong**: a lit torch directly below, or a repeater/comparator pointing in (with its own level).
-- **Weak**: dust on top or dust pointing in.
+- **强充能**：正下方有亮着的火把，或者有中继器、比较器指着它（强度等于它们的输出）。
+- **弱充能**：上面有红石粉，或者有红石粉指着它。
 
-Dust reads strong power only. Torches, repeaters and comparators read the maximum of both.
+红石粉只吃强充能。火把、中继器、比较器取两者中较大的。
 
-## 4. Timed parts
+## 4. 带延迟的元件
 
-| Part | Delay | Output when its tick fires |
+| 元件 | 延迟 | 到点时的输出 |
 |---|---|---|
-| Torch | 2 gt | 0 if the host is powered, else 15 |
-| Repeater, setting 1–4 | 2/4/6/8 gt | see below; 15 if the cell behind has any level |
-| Comparator, compare | 2 gt | `rear` if `rear ≥ side`, else 0 |
-| Comparator, subtract | 2 gt | `max(0, rear − side)` |
+| 火把 | 2 gt | 附着的方块带电则为 0，否则 15 |
+| 中继器 1–4 档 | 2/4/6/8 gt | 见下文；后方有任何信号则为 15 |
+| 比较器，比较模式 | 2 gt | `后 ≥ 侧` 时输出 `后`，否则 0 |
+| 比较器，减法模式 | 2 gt | `max(0, 后 − 侧)` |
 
-The rear of a repeater or comparator reads dust, torches, redstone blocks, diodes pointing at it, or the power
-of a conductor. Comparator sides read dust, redstone blocks and diodes pointing at them, never powered blocks or
-torches; the stronger side counts. A repeater is **locked** while a powered repeater or comparator points at one
-of its sides.
+中继器和比较器的后端能读红石粉、火把、红石块、指着它的中继器或比较器，以及导电方块的充能。
+比较器的侧端只读红石粉、红石块和指着它的中继器或比较器，不读充能方块和火把，两侧取较强的一侧。
+有带电的中继器或比较器指着中继器的侧面时，它被**锁存**。
 
-**These parts are not delay lines.** Each has an output and at most one scheduled tick.
+**这些元件不是延迟线。** 每个元件只有一个输出，外加最多一个待办。
 
-1. When something it reads changes, the output differs from the wanted one and no tick is pending, the part books
-   a tick `delay` later. A locked repeater books nothing.
-2. When the tick fires, the part looks at its input **again**:
-   - torch, comparator: take the output that fits the input now;
-   - repeater, locked: nothing happens, the tick is lost;
-   - repeater, on: turn off if the input is off;
-   - repeater, off: turn on **unconditionally**; if the input is already off, book the turn-off one delay later.
+1. 读到的东西变了，输出和应有的不同，又没有待办，就预约一个 `延迟` 之后的待办。锁存中的中继器什么都不预约。
+2. 待办到点时，元件**重新看一眼**输入：
+   - 火把、比较器：按现在的输入给出输出；
+   - 中继器，锁存中：什么都不发生，这个待办作废；
+   - 中继器，亮着：输入已灭则熄灭；
+   - 中继器，灭着：**无条件**点亮；如果输入已经灭了，再预约一个延迟之后熄灭。
 
-Consequences: a repeater stretches on-pulses shorter than its delay to exactly the delay and swallows shorter
-off-pulses; torches and comparators ignore 1 gt pulses; locking does not cancel a booked tick.
+结果是：短于延迟的亮脉冲会被中继器拉长到正好等于延迟，短的灭脉冲会被吞掉；火把和比较器不理会 1 gt 的脉冲；锁存不会取消已经预约的待办。
 
-**Order inside one gt.** Due ticks run one after another, each seeing the results of the previous ones, by
-priority and then by booking order:
+**同一 gt 内的顺序。** 到点的待办一个接一个执行，后面的看得到前面的结果。先按优先级，再按预约先后：
 
-| Priority | Who |
+| 优先级 | 元件 |
 |---|---|
-| −3 | repeater whose front cell holds a repeater/comparator that does not point back at it |
-| −2 | other repeater turning off |
-| −1 | other repeater turning on; comparator facing a diode as above |
-| 0 | other comparators; torches |
+| −3 | 前方是中继器或比较器、且对方不是迎面指回来的中继器 |
+| −2 | 其他要熄灭的中继器 |
+| −1 | 其他要点亮的中继器；前方情况同第一行的比较器 |
+| 0 | 其他比较器；火把 |
 
-Hence a 2 gt pulse from a repeater never reaches a torch or comparator behind it: the repeater is off again before
-they run.
+因此，中继器发出的 2 gt 脉冲到不了它后面的火把或比较器：轮到它们时，中继器已经灭了。
 
-**Burn-out.** Only turn-offs count. The 8th turn-off within 60 gt (a difference of exactly 60 still counts) burns
-the torch out; it then retries 160 gt later. A torch whose own turn-off unpowers its host at once books a normal
-2 gt tick instead, which comes too early, and stays off until some later block update. The signal graph only knows
-updates of what a part reads, so recovery through unrelated updates is modelled in `vanilla.py` alone. Any burnt
-torch is treated as a failure of the circuit.
+**烧毁。** 只数熄灭次数。60 gt 之内（正好相差 60 也算）第 8 次熄灭时火把烧毁，160 gt 后再试一次。
+如果火把一熄灭就让自己的附着方块断电，它会预约一个普通的 2 gt 待办，这个待办来得太早，火把就一直灭着，直到以后有方块更新。
+信号图只知道元件读取的东西有没有变，所以靠无关更新恢复的情况只有 `vanilla.py` 能模拟。任何火把烧毁都按电路失败处理。
 
-## 5. Race-free runs
+## 5. 不依赖先后顺序
 
-Ties at equal priority are resolved by booking order, and booking order depends on block updates whose sequence
-varies with the world position of the build. A result that hangs on a tie may differ after moving or rotating the
-circuit.
+优先级相同时，先后取决于预约顺序，预约顺序又取决于方块更新的次序，而这个次序随建造的位置变化。
+结果取决于这种先后的电路，换个位置或转个方向就可能不一样。
 
-A run is **race-free** if it is the same for every order of tied ticks, neighbour notifications and simultaneous
-input changes. `StaticRedstoneSimulator(order="random")` shuffles all three (and books the superfluous ticks that
-half-finished updates can cause); many seeds must give one trajectory. `VanillaWorld(origin=...)` tests real update
-orders at different positions. Circuits that are not race-free are rejected, not simulated "correctly".
+如果对所有可能的先后（同时到点的待办、邻居通知、同时变化的输入）结果都相同，就称这次运行**不依赖先后顺序**。
+`StaticRedstoneSimulator(order="random")` 把三者全部打乱（还会补上更新到一半时可能多出来的预约），许多随机种子必须给出同一条轨迹。
+`VanillaWorld(origin=...)` 用真实的更新次序在不同位置上测试。依赖先后顺序的电路一律拒收，而不是“模拟对了就行”。
 
-A useful sufficient condition: whenever a part fires, what it reads is the same at the end of the previous gt and at
-the end of the current one. Then a single evaluation per step describes the game exactly.
+一个好用的充分条件：每当一个元件动作时，它读到的东西在上一 gt 末和这一 gt 末相同。这时每步算一次就能准确描述游戏。
 
-## 6. Ports
+## 6. 端口
 
-An input at level `x` acts through the block at its coordinate:
+强度为 `x` 的输入通过端口所在的方块起作用：
 
-| Block at the port | Effect (`auto`) |
+| 端口上的方块 | 效果（`auto`） |
 |---|---|
-| dust | the dust is driven to at least `x` (like a strongly powered neighbour) |
-| solid, target | weak power `x`; `drive_mode="strong"` gives strong power |
-| repeater, comparator | `x` is added to the rear input |
+| 红石粉 | 至少被推到 `x`（像旁边有强充能方块） |
+| 实体块、标靶 | 弱充能 `x`；`drive_mode="strong"` 时为强充能 |
+| 中继器、比较器 | `x` 并入后端输入 |
 
-An output port reads the level of a part or dust, or the stored power (weak or strong) of a conductor. In the event
-simulator inputs change at the start of a gt, before the ticks due then; the shuffled order tries both.
+输出端口读取元件或红石粉的强度，或者导电方块的充能（强弱都算）。事件仿真器里，输入在一个 gt 的开头变化，先于这一刻到点的待办；
+打乱顺序时两种先后都会试。
 
-## 7. Differences from the original specification
+## 7. 和原规范的不同
 
-Evidence: **measured** = seen on the official servers of 1.20.1, 1.20.4, 1.21.1, 1.21.4 and 1.21.11, with the same
-result on all five; **code** = Mojang source lines visible as context in public Paper 1.21.4 / NeoForge 1.20–1.21
-patches; **third party** = independent reimplementations (MCHPRS, Pumpkin) or the Minecraft Wiki. The measurements
-were made in a separate check, outside this repository; see section 8.
+依据的写法：**实测** = 在官方服务端 1.20.1、1.20.4、1.21.1、1.21.4、1.21.11 上看到，五个版本结果一致；
+**代码** = 公开的 Paper 1.21.4、NeoForge 1.20–1.21 补丁里能看到的 Mojang 源码行；
+**第三方** = 独立的重新实现（MCHPRS、Pumpkin）或 Minecraft Wiki。实测是在这个仓库之外单独做的，见第 8 节。
 
-| # | Specification | Engine | Evidence | Consequence |
+| # | 规范 | 引擎 | 依据 | 影响 |
 |---|---|---|---|---|
-| 1 | Torch, repeater, comparator are shift registers, `out(t+D) = f(in(t))` | one pending tick, input re-read when it fires | measured; code | short pulses behave differently; pulse and flip-flop designs found with shift registers may fail in the game |
-| 2 | A lock clears the delay queue | booked tick stays; lost only if still locked when it fires | measured | an early unlock keeps the original time; a vanished input can still produce a pulse |
-| 3 | All parts step simultaneously | sequential by priority, later parts see earlier results | measured; code (part) | an RS-NOR released on both sides settles instead of flashing; 2 gt repeater pulses vanish at torches and comparators |
-| 4 | Not mentioned: ties | order-dependent circuits are rejected | third party (Mojang bug MC-11193) | solutions work at any position |
-| 5 | Burn-out when on and off edges in 60 gt exceed 7 | 8th turn-off within 60 gt | measured: turn-offs only, the 8th one, 60 gt apart still counts and 61 does not | about twice as many toggles allowed |
-| 6 | Burnt torch stays off for good | retry after 160 gt | measured; code | irrelevant for accepted circuits |
-| 7 | Redstone block cuts diagonal dust | it does not (not a conductor) | measured; code (conductor test) | levels are unchanged, but the shape of the dust and so the blocks it powers can differ |
-| 8 | No repeater or comparator on glass | allowed | measured; wiki (since 1.14) | more layouts are legal |
-| 9 | Dust blockstate not discussed | all four sides must be written when exporting | third party | dust saved with default sides is a dot and stops powering its neighbours |
+| 1 | 火把、中继器、比较器是移位寄存器，`out(t+D) = f(in(t))` | 只有一个待办，到点时重新读输入 | 实测；代码 | 短脉冲的行为不同；按移位寄存器设计的脉冲电路和触发器在游戏里可能失灵 |
+| 2 | 锁存清空延迟队列 | 预约还在；到点时仍锁着才作废 | 实测 | 提前解锁会保持原来的时间；输入已经消失也可能还打出一个脉冲 |
+| 3 | 所有元件同时推进 | 按优先级先后执行，后面的看得到前面的结果 | 实测；代码（部分） | RS-NOR 两边同时放开时会稳定下来而不是闪烁；中继器的 2 gt 脉冲到不了火把和比较器 |
+| 4 | 没有提到同刻先后 | 依赖先后顺序的电路拒收 | 第三方（Mojang 缺陷 MC-11193） | 成品放在任何位置都能用 |
+| 5 | 60 gt 内亮灭次数合计超过 7 就烧毁 | 60 gt 内第 8 次熄灭才烧毁 | 实测：只数熄灭，第 8 次，相差 60 gt 算、61 gt 不算 | 允许的翻转次数大约多一倍 |
+| 6 | 烧毁的火把永远熄灭 | 160 gt 后重试 | 实测；代码 | 对验收过的电路没有影响 |
+| 7 | 红石块压断斜向红石粉 | 不压断（它不导电） | 实测；代码（导电判定） | 强度不变，但红石粉的形状变了，被充能的方块也可能跟着变 |
+| 8 | 中继器、比较器不能放在玻璃上 | 可以 | 实测；Wiki（1.14 起） | 合法的摆法更多 |
+| 9 | 没有提到红石粉的方块状态 | 导出时必须写全四个方向 | 第三方 | 按默认值保存的红石粉是一个点，不再给旁边充能 |
 
-Everything else in the specification's rule tables (strong/weak power, decay, the 16 pointing masks, one-way glass and
-slabs, comparator formulas and side inputs, `facing` on export) agrees with the rules above. Its remark that pulses of
-4–20 gt cover observers to stone buttons does not hold: an observer gives 2 gt, a wooden button 30 gt.
+规范规则表里的其他内容（强弱充能、衰减、16 种指向、玻璃和半砖的单向性、比较器公式和侧端、导出时的 `facing`）都和上面一致。
+规范说 4–20 gt 的脉冲“覆盖观察者等效短脉冲与石头按钮”，这一点不成立：侦测器是 2 gt，木按钮是 30 gt。
 
-## 8. Evidence
+## 8. 证据
 
-| Check | Size | Result |
+| 检查 | 规模 | 结果 |
 |---|---|---|
-| Hand-derived micro-circuits, `tests/test_physics_vanilla_parity.py` | 49 tests, 132 layout/input variants on both implementations, fixed and shuffled order, two world positions | all pass |
-| Case file written separately from the same sources, `tests/data/redstone_cases.json` | 91 cases, same four set-ups | all pass |
-| Event simulator against `vanilla.py`, `tests/test_simulator_fuzz.py` | 7,200 random seeds per run, 3 world positions, every gt | no mismatch on order-independent runs |
-| Event simulator against MCHPRS commit 3c93c33, `scripts/oracle/` | 3,000 random lever-driven circuits with activity, about 63 steps of 2 gt each | no mismatch |
-| **Official servers**, five versions | the 91 cases of the case file in 8 orientations each | all as predicted |
-| **Official servers** against the model in `tests/measured_model.py` | 3,000 random lever-driven circuits, every gt | no mismatch |
-| Event simulator against `tests/measured_model.py`, `tests/test_measured_model.py` | 5,000 random circuits per run, every gt; also every published design | no mismatch |
+| 手工推导的小电路，`tests/test_physics_vanilla_parity.py` | 49 个测试，132 种摆法和输入，两套实现、固定和打乱的顺序、两个世界坐标 | 全部通过 |
+| 另一方根据同样资料独立编写的用例，`tests/data/redstone_cases.json` | 91 个用例，条件同上 | 全部通过 |
+| 事件仿真器对 `vanilla.py`，`tests/test_simulator_fuzz.py` | 每次 7,200 个随机种子，3 个世界坐标，逐 gt | 不依赖先后顺序的运行没有不一致 |
+| 事件仿真器对 MCHPRS（提交 3c93c33），`scripts/oracle/` | 3,000 个有动作的随机拉杆电路，各约 63 步，每步 2 gt | 没有不一致 |
+| **官方服务端**，五个版本 | 上面 91 个用例，各 8 种朝向 | 全部符合预期 |
+| **官方服务端**对 `tests/measured_model.py` 里的模型 | 3,000 个随机拉杆电路，逐 gt | 没有不一致 |
+| 事件仿真器对 `tests/measured_model.py`，`tests/test_measured_model.py` | 每次 5,000 个随机电路，逐 gt；另加全部成品 | 没有不一致 |
 
-The official-server evidence reaches the engine in two ways: directly through the 91 cases, which are
-part of the test suite, and through the measured model, a third implementation by another author. What this does **not**
-show is that every possible layout behaves as computed.
+官方服务端的证据通过两条路作用到引擎：91 个用例直接在测试里；实测过的模型是另一位作者写的第三套实现。
+这些**不能**说明任意摆法都和计算结果一致。
 
-Not measured: importing a `.litematic` with a mod, levers pulled by hand (the tests set them by command), and the
-"Redstone Experiments" data pack.
+没有测过的：用模组导入 `.litematic`、用手拉拉杆（测试里是命令设置的）、“红石实验”数据包。

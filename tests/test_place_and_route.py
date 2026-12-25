@@ -1,5 +1,6 @@
 """Exact placement (``cpsat_layout``) and the tools for abstract networks (``place_route``)."""
 import copy
+import json
 import random
 from dataclasses import replace
 from itertools import count, islice, permutations, product
@@ -15,8 +16,9 @@ from src.core.types import DIODES, TIMED, Direction, left_dir, offset_coord, rig
 from src.meta_agent.dsl import network_of
 from src.meta_agent.task import Task
 from src.physics.rules import PlacementError
-from src.solver.anneal import InPort, OutPort
+from src.solver.anneal import Found, InPort, OutPort
 from src.solver.cpsat_layout import LayoutCompressor, embed
+from src.solver.cpsat_route import route
 from src.solver.place_route import Netlist, loss_ranges, repeater_variants, search_netlists
 
 ROOT = Path(__file__).parents[1]
@@ -170,3 +172,39 @@ def test_repeater_variants_stay_well_formed():
         assert v.outs == [[[1, 0]]]
         if n == 3:
             assert v.parts[2][0] == "REPEATER" and v.parts[2][2][0][0] in (3, 4)
+
+
+# ------------------------------------------------------------------------------------------------
+# the compact engine on its own
+# ------------------------------------------------------------------------------------------------
+def published(name: str):
+    path = next(ROOT.glob(f"results/*/*/designs/{name}.json"))
+    task = Task.of(CircuitSpec.from_yaml(ROOT / f"configs/benchmarks/{path.parent.parent.name}.yaml"))
+    f, m = Found.load(path), json.loads(path.read_text())["metadata"]
+    return task, network_of(f.circuit, f.inputs, f.outputs), tuple(m["dims"]), m["tiling"]
+
+
+@pytest.mark.parametrize("name", ["ripple_counter_slice_v36_t8_n5", "ab_t_flip_flop_v36_t10_n5",
+                                  "analog_updown_integrator_v60_t4_n4"])
+def test_networks_of_published_designs_are_placed_again(name):
+    """From an empty box, with a linked stack, a mirrored one, and with constant levels; the result is checked in
+    full. One column less is proven to be too small, by both engines alike."""
+    task, net, dims, tiling = published(name)
+    ports = lambda box, til: (task.in_ports(box, til), task.out_ports(box, til))  # noqa: E731
+    exact = any(p[0].startswith("COMP") for p in net.parts)
+    r = embed(net, dims, *ports(dims, tiling), tiling, link=task.link, exact=exact, time_limit=60, seed=1)
+    assert r.status == "FEASIBLE"
+    v = task.verify(r.found, dims, tiling)
+    assert v.ok, v.reason
+    small = (*dims[:2], 2)
+    status = {embed(net, small, *ports(small, tiling), tiling, link=task.link, exact=exact, engine=e,
+                    time_limit=60).status for e in ("labels", "worlds")}
+    assert status == {"INFEASIBLE"}
+
+
+def test_missing_connections_are_counted_when_a_layout_is_partial():
+    ports = [InPort("A")], [OutPort("Y")]
+    status, found, stats = route(INVERTERS, (2, 2, 4), *ports, partial=True, time_limit=20)
+    assert status in ("OPTIMAL", "FEASIBLE") and found and stats["missing"] == []
+    status, found, stats = route(INVERTERS, (1, 2, 3), *ports, partial=True, time_limit=20)
+    assert found and 0 < len(stats["missing"]) <= 3

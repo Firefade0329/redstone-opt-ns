@@ -1,7 +1,7 @@
 [
  {
-  "name": "hex_memory_v60_t10_n4",
-  "stack_volume": 60,
+  "name": "hex_memory_v48_t10_n4",
+  "stack_volume": 48,
   "max_latency_gt": 10,
   "component_count": 4,
   "stacking": "free-standing",
