@@ -22,7 +22,6 @@ pub const CMP0: u8 = 26; // + direction
 pub const SUB0: u8 = 30;
 pub const TARGET: u8 = 34;
 pub const RSB: u8 = 35;
-pub const N_CODES: usize = 36;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]

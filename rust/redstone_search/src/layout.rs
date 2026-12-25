@@ -8,7 +8,7 @@
 use crate::blocks::*;
 use crate::judge::*;
 use crate::netlist::{kind_of, RawPart};
-use crate::search::{mode, tiling, Mode, PortJob, RawBlock, Run, TilingJob};
+use crate::job::{mode, tiling, Mode, PortJob, RawBlock, Run, TilingJob};
 use crate::sim::Rng;
 use crate::world::*;
 use serde::Deserialize;

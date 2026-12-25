@@ -1,6 +1,6 @@
 //! Scores a netlist against the wanted behaviour, independent of any geometry.
 
-use crate::search::{Mode, Run, BUDGET, INVERTED, MISS};
+use crate::job::{Mode, Run, BUDGET, INVERTED, MISS};
 use crate::sim::*;
 use crate::world::*;
 

@@ -17,7 +17,6 @@ pub enum Tiling {
 
 pub struct Geometry {
     pub dims: [i32; 3],
-    pub ext: [i32; 3],
     pub step: [i32; 6],
     /// extended cell -> copy number (0 = home), NONE for empty space
     pub copy: Vec<i8>,
@@ -42,7 +41,7 @@ impl Geometry {
         let n_ext = (ext[0] * ext[1] * ext[2]) as usize;
         let n = (dims[0] * dims[1] * dims[2]) as usize;
         let mut g = Geometry {
-            dims, ext, step, copy: vec![EMPTY; n_ext], owner: vec![usize::MAX; n_ext], home: vec![0; n], images: vec![vec![]; n],
+            dims, step, copy: vec![EMPTY; n_ext], owner: vec![usize::MAX; n_ext], home: vec![0; n], images: vec![vec![]; n],
             axis_x: matches!(tiling, Tiling::Mirror { axis_x: true, .. }), overlap: vec![],
         };
         let ks: Vec<i32> = match tiling {

@@ -2,7 +2,7 @@
 
 use crate::blocks::Kind;
 use crate::judge::*;
-use crate::search::*;
+use crate::job::*;
 use crate::sim::Rng;
 use crate::world::*;
 use serde::Deserialize;
