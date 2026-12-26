@@ -204,17 +204,24 @@ def test_lns_shrinks_a_wasteful_xor():
 # slow: proofs and benchmark searches
 # ------------------------------------------------------------------------------------------------
 @pytest.mark.slow
-@pytest.mark.parametrize("box", [(2, 3, 3), (3, 2, 4), (3, 3, 3)])
-def test_carry_needs_two_ticks(box):
+@pytest.mark.parametrize("box, spot", [((2, 3, 3), None), ((3, 2, 4), None)] + [
+    ((3, 3, 3), (x, y, z)) for x in (0, 1) for y in (1, 2) for z in (0, 1)])
+def test_carry_needs_two_ticks(box, spot):
     """No layout in the box shows the carry one redstone tick after leaving the resting state of (0,0), whatever
     it does later or from other states. Covers every layout, with or without feedback, whose behaviour does
-    not depend on the update order."""
+    not depend on the update order.
+
+    The largest box is split by the place of the output, which together cover its half box: in one piece the
+    solver had no answer after 50 minutes. No output fits on the bottom layer, so that layer goes along."""
     til = single(box)
     p = exact_latency_problem(carry(1), 1)
     p.waves = [w for w in p.waves if w.start == "row0"]
     p.states = {"row0": p.states["row0"]}
     ports = anywhere(p, til)
     ports["C"] = half_box(ports["C"], box)
+    if spot:
+        ports["C"] = [(x, y, z) for x, y, z in ports["C"] if (x, z) == (spot[0], spot[2]) and y in (0, spot[1])]
+        assert spot in ports["C"]
     r = synthesize(p, box, til, palette=PALETTE_FULL, port_choices=ports, objective=None, race="off", workers=2,
                    time_limit=3000)
     assert r.status == "INFEASIBLE"
