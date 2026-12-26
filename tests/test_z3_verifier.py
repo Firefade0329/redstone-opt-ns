@@ -440,7 +440,7 @@ def random_network(rng: random.Random) -> Netlist:
 def test_proofs_agree_with_the_search(seed):
     """What Z3 calls proven, the exhaustive search must confirm with the same pulses and gaps."""
     rng, proven, orders, refuted = random.Random(seed), 0, 0, 0
-    for _ in range(200):
+    for _ in range(280):   # about one network in eleven toggles with every one of these pulses
         n = random_network(rng)
         widths, gap = rng.choice([(4, 20), (3, 9), (4, 7), (2, 12)]), rng.choice((8, 12, 16))
         r = zc.prove_toggle(flat_netlist(n), [], [port("Q", 0, 0)], "CLK", "Q", widths, gap, unbounded=False)
