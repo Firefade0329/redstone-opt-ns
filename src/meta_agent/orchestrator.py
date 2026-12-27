@@ -302,8 +302,12 @@ class OfflineArchitect:
                     break
                 idle += r["action"] in ("fit", "place", "grow")
                 dropped += r.get("dropped", 0)
-            if dropped > len(v.known) or idle >= 8 and not len(v.archive):
-                n = Counter(len(k.net.parts) for k in v.known).most_common(1)[0][0]
+            if dropped > len(v.known) or idle >= 4 and not len(v.archive):
+                # Every search ends in some family of networks, and only a few families are easy to place. So a poor one
+                # is given up soon, and the sizes that have tolerant networks take turns.
+                seen = Counter(r["parts"] for r in done)
+                n = min({len(k.net.parts) for k in v.known if k.tolerant} or {len(k.net.parts) for k in v.known},
+                        key=lambda n: (seen[n], n))
                 return Proposal("netlists", "most networks were refuted: search again with what was learned" if dropped
                                 else "none of the networks fits: look for others", max(10, self.unit), n)
             if idle >= 12 and len(v.archive):
@@ -373,11 +377,13 @@ class OfflineArchitect:
                         and any(k.may_fit(box, t, bool(v.task.link)) for k in nets)]
 
             def rank(g: tuple[Coord, dict[str, Any]]) -> tuple[float, Coord]:
-                """Volume near the aim, compact, near the wanted period, not tried too often."""
+                """Volume near the aim, compact, near the wanted period, not tried too often. Towers double the number of
+                choices, so without any layout yet the stacking that the task names goes first."""
                 (x, y, z), t = g
                 tall = t["kind"] != "none" and axis(t) == 1
                 off = 0 if t["kind"] == "none" else abs(x - z) if tall else abs(t["pitch"] - want)
-                return (abs(volume(*g) - aim) / aim + .06 * ((0 if tall else abs(y - 4)) + abs(z - 5) + off)
+                late = .4 if tall and not best and max(spec.lattice.basis[0]) == spec.lattice.basis[0][0] else 0
+                return (late + abs(volume(*g) - aim) / aim + .06 * ((0 if tall else abs(y - 4)) + abs(z - 5) + off)
                         + .35 * (tried[_case("place", *g, goal)] + tried[_case("fit", *g, goal)]), g[0])
 
             aim = .85 * limit if best else min(size * self.ROOMY * 1.1 ** misses, 400)
@@ -702,7 +708,10 @@ class Orchestrator:
         pitch = 0 if task.link else wanted_pitch(task)
         # half of the time for networks that a narrow stack has room for (see ``width_allows``)
         special = [{"no_side": True}] if pitch == 1 else [{"no_lock": True}] if pitch == 2 and task.spec.fsm else []
-        ways = [{"consts": c, **x} for c in task.consts for x in ({}, *special)]
+        # The first search for a size does without constant levels: every redstone block needs room for itself and a
+        # wire, so these networks are harder to place, and they would take the time of the others.
+        again = any(r["action"] == "netlists" and not r["sketch"] and r["parts"] == p.parts for r in self.records)
+        ways = [{"consts": c, **x} for c in (task.consts if again else task.consts[:1]) for x in ({}, *special)]
         how: dict[str, Any] = dict(kinds=task.kinds, max_loss=task.max_loss, seconds=seconds / len(ways),
                                    threads=self.threads, seed=self.seed + 1 + len(self.records), want=4000, slack=3,
                                    w_yield=2 if "level" in task.modes.values() else 6, t_hi=6, t_lo=.5, sweep=200_000)
@@ -786,7 +795,7 @@ class Orchestrator:
                     self._learn(v, k, rec)
                     continue
                 text = self._admit(r.found, box, tiling, v, k.origin, rec)
-                if "unproved" not in rec:
+                if rec["archived"] or "unproved" not in rec:
                     return f"{where}: {text}"
                 rec["unproved_recipe"] = recipe(k.net)
         rec["fits"] = dict(count)

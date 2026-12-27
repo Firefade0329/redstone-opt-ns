@@ -131,7 +131,7 @@ game_tests:
       full_adder_slice_v80_t8_n5: "0c556ac69d47"
       full_adder_slice_v105_t8_n5: "6a033e3ae96b"
   - date: 2026-12-26
-    commit: ""
+    commit: "de50bfd"
     versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
     circuits: 480
     checks: 48000
@@ -139,7 +139,7 @@ game_tests:
     designs:
       t_flip_flop_v36_t4_n4: "bcb8e076f059"
   - date: 2026-12-26
-    commit: ""
+    commit: "de50bfd"
     versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
     circuits: 800
     checks: 65280
@@ -147,7 +147,7 @@ game_tests:
     designs:
       xor_v28_t2_n2: "5b636922ffdb"
   - date: 2026-12-27
-    commit: ""
+    commit: "de50bfd"
     versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
     circuits: 1280
     checks: 103680
@@ -156,7 +156,7 @@ game_tests:
       xor_v24_t4_n2: "f2dc5f2cb453"
       half_adder_dual_rail_v18_t2_n3: "a4cb1787eb93"
   - date: 2026-12-27
-    commit: ""
+    commit: "de50bfd"
     versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
     circuits: 800
     checks: 130560
