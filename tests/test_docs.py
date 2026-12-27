@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
-PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), *sorted((ROOT / "machines").rglob("*.md"))]
 
 
 def test_the_list_of_designs_is_up_to_date():
@@ -15,7 +15,7 @@ def test_the_list_of_designs_is_up_to_date():
     assert r.returncode == 0, f"{r.stdout}run python scripts/catalog.py"
 
 
-@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: str(p.relative_to(ROOT)))
 def test_links_lead_somewhere(page):
     text = page.read_text(encoding="utf-8")
     links = [x for x in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text) if "://" not in x]

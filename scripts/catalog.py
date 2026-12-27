@@ -7,7 +7,8 @@
     python scripts/catalog.py --picture  # draw docs/img/designs.png again, with the first design of every task
 
 Names, remarks and the record of tests in the real game come from ``results/catalog.yaml``; everything else is read from
-the ``summary.json`` and the layout next to each design. A game test counts for a design only as long as its blocks are
+the ``summary.json`` and the layout next to each design. The machines that were designed separately are listed in
+``machines/machines.yaml``. A game test counts for a design only as long as its blocks are
 the ones that were tested: ``python scripts/catalog.py --digest NAME ...`` prints the digests for a new record.
 """
 from __future__ import annotations
@@ -31,7 +32,9 @@ from src.solver.anneal import Found  # noqa: E402
 from src.verifier.access import backflow, port_access  # noqa: E402
 
 RESULTS = ROOT / "results"
+MACHINES = ROOT / "machines"
 BEGIN, END = "<!-- 成品表：由 scripts/catalog.py 生成，不要手改 -->", "<!-- 成品表结束 -->"
+BEGIN_MACHINES, END_MACHINES = "<!-- 机器表：由 scripts/catalog.py 生成，不要手改 -->", "<!-- 机器表结束 -->"
 KINDS = {"shift": "每隔 {p} 格放一份", "mirror_x": "左右镜像交替，每隔 {p} 格", "mirror_z": "前后镜像交替，每隔 {p} 格",
          "turn": "转 180° 交替，每隔 {p} 格"}
 
@@ -106,7 +109,24 @@ def overview(catalog: Mapping[str, Any]) -> str:
     return "\n".join(out)
 
 
-def details(catalog: Mapping[str, Any]) -> str:
+def machine_table(index: Mapping[str, Any]) -> str:
+    out = ["| 做什么 | 哪个版本 | 能算什么 | 速度 | 大小 | 说明和文件 |", "|---|---|---|---|---|---|"]
+    for m in index["machines"]:
+        out.append(f"| {m['title']} | **{m['edition']}** {m['needs']} | {m['range']} | {m['speed']} | {m['size']} | "
+                   f"[{m['folder']}](machines/{m['folder']}/README.md) |")
+    return "\n".join(out)
+
+
+def machine_details(index: Mapping[str, Any]) -> list[str]:
+    out = ["## 另外做的机器", "", index["intro"].strip(), "",
+           "| 做什么 | 哪个版本 | 能算什么 | 速度 | 大小 | 实测 | 说明和文件 |", "|" + "---|" * 7]
+    for m in index["machines"]:
+        out.append(f"| {m['title']} | **{m['edition']}** {m['needs']} | {m['range']} | {m['speed']} | {m['size']} | "
+                   f"{m['tested']} | [{m['folder']}](../machines/{m['folder']}/README.md) |")
+    return [*out, ""]
+
+
+def details(catalog: Mapping[str, Any], index: Mapping[str, Any]) -> str:
     tests = catalog["game_tests"]
     out = ["# 成品目录", "", "<!-- 由 scripts/catalog.py 从 results/ 和 results/catalog.yaml 生成，不要手改 -->", "",
            catalog["intro"].strip(), ""]
@@ -141,16 +161,22 @@ def details(catalog: Mapping[str, Any]) -> str:
         names = "、".join(n if n in here else f"{n}（已撤下）" for n in t["designs"])
         out.append(f"| {i} | {t['date']}{f"（提交 `{t['commit']}`）" if t.get('commit') else ''} | {'、'.join(t['versions'])} | {names} | "
                    f"{t['circuits']} | {t['checks']} | {t['wrong']} |")
-    return "\n".join(out) + "\n"
+    return "\n".join([*out, "", *machine_details(index)])
+
+
+def between(text: str, begin: str, end: str, table: str) -> str:
+    head, _, rest = text.partition(begin)
+    _, _, tail = rest.partition(end)
+    if not tail:
+        raise SystemExit(f"README.md needs the lines {begin} and {end}")
+    return f"{head}{begin}\n{table}\n{end}{tail}"
 
 
 def pages(catalog: Mapping[str, Any]) -> dict[Path, str]:
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    head, _, rest = readme.partition(BEGIN)
-    _, _, tail = rest.partition(END)
-    if not tail:
-        raise SystemExit(f"README.md needs the lines {BEGIN} and {END}")
-    return {ROOT / "README.md": f"{head}{BEGIN}\n{overview(catalog)}\n{END}{tail}", ROOT / "docs/DESIGNS.md": details(catalog)}
+    index = yaml.safe_load((MACHINES / "machines.yaml").read_text(encoding="utf-8"))
+    readme = between((ROOT / "README.md").read_text(encoding="utf-8"), BEGIN, END, overview(catalog))
+    return {ROOT / "README.md": between(readme, BEGIN_MACHINES, END_MACHINES, machine_table(index)),
+            ROOT / "docs/DESIGNS.md": details(catalog, index)}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

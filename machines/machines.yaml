@@ -1,0 +1,67 @@
+# 另外做的机器：尺寸、限制、实测记录，和每个文件的编码。README.md 和 docs/DESIGNS.md 里的表由 scripts/catalog.py 从这里生成。
+# 编码是文件 sha256 的前 12 位。改过文件，编码就对不上，tests/test_machines.py 会报错：要重新实测，再改这里。
+
+intro: |
+  这些机器比较大，是单独设计、在官方服务端里实测的，不是用这个系统自动设计的，也没有经过上面那两道证明。文件和说明在 `machines/` 里。
+  **先看清楚版本：** 除法器只能用在基岩版，加法器只能用在 Java 版。
+
+machines:
+  - title: 十六进制加法器
+    folder: java/hex_adder_2high
+    edition: Java 版
+    needs: 1.21.1 或更新
+    range: 最多 8 位十六进制数相加
+    speed: 每 4 gt（0.2 秒）可换一组输入，延迟 12 gt
+    size: 每位 6×10 = 60 格，2 格高
+    tested: 官方服务端 1.21.1、1.21.11，8 种朝向，共约 3600 次加法，0 次错误
+    outline: [6, 2, 10]
+    blocks: 99
+    main: hex_cca_2high_5hz_6x10_1slice.litematic
+    files:
+      hex_cca_2high_5hz_6x10_1slice.litematic: "7677b1e85055"
+      hex_cca_2high_5hz_6x10_8digit_demo.litematic: "6b6f59b78fbd"
+
+  - title: 模拟除法器 12rt
+    folder: bedrock/divider_12rt_11rt
+    edition: 基岩版
+    needs: 1.26.70 或更新
+    range: 0–7 除以 1–8，给出余数
+    speed: 转一圈 1.2 秒
+    size: 整台 56×7×38 格
+    tested: 官方基岩版服务端 1.26.71.1，64 种输入全部试过，0 次错误
+    outline: [56, 7, 38]
+    blocks: 982
+    main: divider-12rt.mcstructure
+    files:
+      divider-12rt.mcstructure: "d2d4f0de7624"
+      divider-12rt-11rt.mcworld: "beda7e180343"
+
+  - title: 模拟除法器 11rt
+    folder: bedrock/divider_12rt_11rt
+    edition: 基岩版
+    needs: 1.26.70 或更新
+    range: 0–7 除以 1–8，给出余数
+    speed: 转一圈 1.1 秒
+    size: 整台 56×7×38 格
+    tested: 官方基岩版服务端 1.26.71.1，64 种输入全部试过，0 次错误
+    outline: [56, 7, 38]
+    blocks: 962
+    main: divider-11rt.mcstructure
+    files:
+      divider-11rt.mcstructure: "bd6be274a6cf"
+      divider-12rt-11rt.mcworld: "beda7e180343"
+
+  - title: 模拟除法器 6rt
+    folder: bedrock/divider_6rt
+    edition: 基岩版
+    needs: 1.26.70 或更新
+    range: 0–15 除以 1–15，给出余数
+    speed: 转一圈 0.6 秒
+    size: 整台 62×9×32 格
+    tested: 官方基岩版服务端 1.26.71.1，240 种输入全部试过，0 次错误
+    outline: [62, 9, 32]
+    blocks: 823
+    main: divider-6rt.mcstructure
+    files:
+      divider-6rt.mcstructure: "7ead99d2543a"
+      divider-6rt.mcworld: "97b92e2b15e4"
