@@ -24,6 +24,7 @@ from math import prod
 from typing import Any
 
 from ..core.types import Coord
+from ..lattice.stacking import copies_near, step
 from .anneal import Found, InPort, OutPort, Run, _cells, _parse, binary
 
 PALETTE_WIRES: dict[str, float] = {"AIR": 6, "SOLID": 5, "GLASS": 1.5, "DUST": 5, "TARGET": 0.3}
@@ -47,7 +48,8 @@ class Netlist:
     outputs: tuple[str, ...] = ()
     #: share of random wire lengths and tick priorities under which it still works
     tolerance: float = 1.0
-    #: [part, 2 (rear) or 4 (side), source, lowest, highest]: dust losses that may be mixed freely
+    #: [part, 2 (rear) or 4 (side), source, lowest, highest]: dust losses that may be mixed freely; the source after
+    #: the last port is a redstone block, whose loss makes the constant level
     slack: list[list[int]] = field(default_factory=list)
     #: [pins, other pins, k]: the losses at the pins have to add up to at least those at the other pins plus k,
     #: where a pin is [part, 2 or 4, source]
@@ -216,15 +218,21 @@ def loss_rules(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, tri
     are added until ``tries`` random choices in a row work, so they are learned, not proven: a layout still needs its
     full check. ``None`` when the losses of ``net`` itself do not work or no set of rules is good enough."""
     rng, comp = random.Random(seed), [p[0].startswith("COMP") for p in net.parts]
-    base = {(i, f, s): loss for i, p in enumerate(net.parts) if comp[i] for f in (2, 4) for s, loss in p[f]}
+    const = len(net.parts) + len(net.inputs)
+    base = {(i, f, s): loss for i, p in enumerate(net.parts) if comp[i] for f in (2, 4)
+            for s, loss in [*p[f], *([(const, 15 - p[f + 1])] if p[f + 1] else [])]}
     pins, memo = list(base), {}
+    most = {q: 14 if q[2] == const else max(top, base[q]) for q in pins}
 
     def ok(losses: Mapping[Pin, int]) -> bool:
         key = tuple(losses[q] for q in pins)
         if key not in memo:
             m = replace(net, parts=copy.deepcopy(net.parts), slack=[], orders=[])
             for i, f, s in pins:
-                next(e for e in m.parts[i][f] if e[0] == s)[1] = losses[i, f, s]
+                if s == const:
+                    m.parts[i][f + 1] = 15 - losses[i, f, s]
+                else:
+                    next(e for e in m.parts[i][f] if e[0] == s)[1] = losses[i, f, s]
             memo[key] = bool(works(m))
         return memo[key]
 
@@ -236,9 +244,9 @@ def loss_rules(net: Netlist, works: Callable[[Netlist], bool], top: int = 5, tri
         new = dict(cur)
         if rng.random() < .5:
             d = rng.choice((1, 1, 1, -1, 2))
-            new.update({q: min(top, max(0, cur[q] + d)) for q in pins if rng.random() < .5})
+            new.update({q: min(most[q], max(0, cur[q] + d)) for q in pins if rng.random() < .5})
         else:
-            new.update({q: rng.randint(0, top) for q in few()})
+            new.update({q: rng.randint(0, most[q]) for q in few()})
         if ok(new):
             good.append(cur := new)
         elif rng.random() < .02:
@@ -304,8 +312,10 @@ def tick_variants(net: Netlist, works: Callable[[Netlist], bool]) -> list[Netlis
 
 def _possible_rules(net: Netlist, comp: Sequence[bool], depth: int = 2) -> list[tuple[Any, Any, int]]:
     """At every comparator, any way that a signal comes in at the rear against any at the side, through at most
-    ``depth`` more comparators: one loses at least as much, or the other loses more."""
+    ``depth`` more comparators: does the signal at the rear get through, or does the one at the side stop it?"""
     def ways(i: int, f: int, d: int) -> Iterator[tuple[Pin, ...]]:
+        if net.parts[i][f + 1]:
+            yield ((i, f, len(net.parts) + len(net.inputs)),)
         for s, _ in net.parts[i][f]:
             yield ((i, f, s),)
             if d and s < len(comp) and comp[s]:
@@ -316,7 +326,9 @@ def _possible_rules(net: Netlist, comp: Sequence[bool], depth: int = 2) -> list[
         for a, b in product(ways(i, 2, depth), ways(i, 4, depth)):
             if len(set(a)) == len(a) and len(set(b)) == len(b):
                 x, y = (tuple(sorted(set(p) - set(q))) for p, q in ((a, b), (b, a)))
-                found |= {(x, y, 0): None, (y, x, 1): None}
+                # equal levels stop a subtraction, but they let a comparison pass
+                same = net.parts[i][0] == "COMP_CMP"
+                found |= {(x, y, int(same)): None, (y, x, int(not same)): None}
     return list(found)
 
 
@@ -337,6 +349,12 @@ class PlaceJob:
     options: Mapping[str, Any] = field(default_factory=dict)
 
 
+def _stack(dims: Coord, t: Mapping[str, Any]) -> dict[str, Any]:
+    if t["kind"] == "none":
+        return {}
+    return {"step": step(t), "copies": [(k, g.mirror_x, g.mirror_z, g.shift) for k, g in copies_near(dims, t)]}
+
+
 def place(job: PlaceJob, name: str = "placed", log: list[str] | None = None,
           near: list[dict[str, Any]] | None = None) -> list[Found]:
     """Layouts with the behaviour of one of the netlists, cheapest last. With the option ``verbose`` the lowest
@@ -344,7 +362,7 @@ def place(job: PlaceJob, name: str = "placed", log: list[str] | None = None,
     layout of every round: ``near`` (cost), ``netlist``, cells of the ``parts`` and ``ports``, ``blocks``."""
     ins, outs = [p.name for p in job.inputs], [p.name for p in job.outputs]
     data: dict[str, Any] = {
-        "dims": list(job.dims), "tiling": dict(job.tiling), "palette": dict(job.palette),
+        "dims": list(job.dims), "tiling": _stack(job.dims, job.tiling), "palette": dict(job.palette),
         "netlists": [{"parts": n.parts, "outs": n.outs} for n in job.netlists],
         "inputs": [{"name": p.name, "cells": _cells(p.cells)} for p in job.inputs],
         "outputs": [{"name": p.name, "cells": _cells(p.cells), "mode": p.mode, "dust_only": p.dust_only}

@@ -1,5 +1,21 @@
 [
  {
+  "name": "t_flip_flop_v36_t4_n4",
+  "stack_volume": 36,
+  "max_latency_gt": 4,
+  "component_count": 4,
+  "stacking": "tower, turned by 180 degrees every 2 blocks",
+  "provenance": "CP-SAT from an empty box, network from scratch",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved",
+  "input_at_least": 15,
+  "output_at_least": {
+   "Q": 14
+  }
+ },
+ {
   "name": "t_flip_flop_v36_t8_n5",
   "stack_volume": 36,
   "max_latency_gt": 8,
@@ -9,7 +25,11 @@
   "testbench": true,
   "stack_file": "with levers and lamps",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 1,
+  "output_at_least": {
+   "Q": 15
+  }
  },
  {
   "name": "t_flip_flop_v45_t8_n5",
@@ -21,6 +41,10 @@
   "testbench": true,
   "stack_file": "with levers and lamps",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 1,
+  "output_at_least": {
+   "Q": 15
+  }
  }
 ]

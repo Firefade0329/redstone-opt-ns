@@ -37,11 +37,12 @@ from statistics import median
 from typing import Any, Protocol
 
 from ..core.spec import CircuitSpec, UnsatDiagnosticReport
-from ..core.types import TIMED, BlockType, Coord
+from ..core.types import Coord
+from ..lattice.stacking import PAIRS, axis, box_volume
 from ..solver.anneal import Found, InPort, Run, Segment, _raw
 from ..solver.cpsat_fsm import diagnose_fsm, problem_from_spec
-from ..solver.cpsat_layout import EmbedResult, LayoutCompressor, embed
-from ..solver.cpsat_lattice import Tiling, ab_pair, periodic, single
+from ..solver.cpsat_layout import EmbedResult, LayoutCompressor, embed, stacking
+from ..solver.cpsat_lattice import Tiling, single
 from ..solver.cpsat_physics import PALETTE_BASIC, Builder, Encoder, Problem, Structure, post_problem
 from ..solver.cutting_planes import solve_with_cuts
 from ..solver.grow import LayoutGrower
@@ -110,8 +111,8 @@ def width_allows(net: Netlist, tiling: Stacking) -> bool:
     """False if the network needs parts across a stack that is too narrow for them. A repeater is locked by a part
     that points at its side; that part, the cell behind it and the repeater are three cells in a row, so less than
     three blocks leave one of them to a neighbour. One block leaves no side at all. Mirrored copies in a row of
-    their own give each slice twice its pitch."""
-    if tiling["kind"] == "none":
+    their own give each slice twice its pitch. Slices of a tower have room on all sides."""
+    if tiling["kind"] == "none" or axis(tiling) == 1:
         return True
     wide = tiling["pitch"] * (2 if tiling["kind"] != "shift" and tiling.get("dz") else 1)
     return wide > 2 or not any(side and (kind == "REPEATER" or wide == 1) for kind, _, _, _, side, _ in net.parts)
@@ -163,7 +164,7 @@ class Impossible:
         if "PORT_FIXED" in self.rules:                     # ports sit on the sides of the box, or on its top
             top = box[1] == self.box[1] or sizes[1] and not self.tiling.get("dz")
             return top and (box[0], box[2]) == (self.box[0], self.box[2])
-        return all(sizes) and (box[0] == self.box[0] or not self.tiling["kind"].startswith("mirror"))
+        return all(sizes) and (self.tiling["kind"] not in PAIRS or (box[0], box[2]) == (self.box[0], self.box[2]))
 
 
 @dataclass
@@ -200,12 +201,12 @@ class Architect(Protocol):
 def wanted_pitch(task: Task) -> int:
     """Blocks per slice along the stack that the task asks for; 0 for free-standing modules."""
     lat = task.spec.lattice
-    return 0 if lat.type == "none" else lat.basis[0][0] // (2 if lat.type == "ab_tileable_1d" else 1)
+    return 0 if lat.type == "none" else max(lat.basis[0]) // (2 if lat.type == "ab_tileable_1d" else 1)
 
 
 def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
     """Every box and stacking inside the limits of the task. Stacks may be two blocks tighter or wider than the
-    wanted period: volume counts per slice, so a wider and lower slice can win."""
+    wanted period: volume counts per slice, so a wider and lower slice can win. Towers of flat slices come last."""
     lat = task.spec.lattice
     top, deep = lat.bounding_hint.get("max_y", 6), lat.bounding_hint.get("max_z", 8)
     out: list[tuple[Coord, dict[str, Any]]] = []
@@ -213,10 +214,16 @@ def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
         wide = lat.bounding_hint.get("max_x", deep)
         return [((x, y, z), dict(NO_TILING)) for x in range(2, wide + 1) for y in range(2, top + 1)
                 for z in range(x, deep + 1)]
+    out, axes = [], lat.axes if max(lat.basis[0]) == lat.basis[0][0] else ["y"]
+    if "y" in axes:
+        out = towers(top, deep, bool(task.link))
+    if "x" not in axes:
+        return out
+    tall, out = out, []
     want, kinds = wanted_pitch(task), ["shift"]
     if lat.type == "ab_tileable_1d":
         first = lat.ab_transform if lat.ab_transform.startswith("mirror") else "shift"
-        kinds = [first] + [k for k in ("mirror_x", "mirror_z") if k != first]
+        kinds = [first] + [k for k in PAIRS if k != first]
     for kind in kinds:
         for pitch in range(max(1, want - 2), want + 3):
             out += [((pitch, y, z), {"kind": kind, "pitch": pitch, "dy": 0, "dz": 0})
@@ -225,6 +232,17 @@ def geometries(task: Task) -> list[tuple[Coord, dict[str, Any]]]:
                 # all mirrored copies in a second row, back to back with the first or one block into it
                 out += [((2 * pitch, y, z), {"kind": kind, "pitch": pitch, "dy": 0, "dz": dz})
                         for y in range(2, top + 1) for z in range(2, deep) for dz in (z - 1, z) if z + dz <= deep]
+    return out + tall
+
+
+def towers(top: int, deep: int, linked: bool = False) -> list[tuple[Coord, dict[str, Any]]]:
+    """Slices on top of each other. A pair of slices that are turned by 180 degrees can share its height: every other
+    slice then fills the columns that its neighbours leave free, and each one rises by as little as one block."""
+    flat = [(x, z) for x in range(2, deep + 1) for z in range(x, deep + 1)]
+    out = [((x, p, z), {"kind": "shift", "axis": "y", "pitch": p}) for p in range(2, min(top, 4) + 1) for x, z in flat]
+    if not linked:
+        out += [((x, y, z), {"kind": "turn", "axis": "y", "pitch": p}) for p in (1, 2)
+                for y in range(p + 1, min(2 * p, top) + 1) for x, z in flat if x * z >= 12]
     return out
 
 
@@ -232,10 +250,10 @@ def resized(tiling: Stacking, old: Coord, new: Coord) -> dict[str, Any]:
     """The same stacking for a box of another size: neighbours stay as close as they were."""
     if tiling["kind"] == "none":
         return dict(tiling)
-    dz = tiling.get("dz", 0)
+    a, dz = axis(tiling), tiling.get("dz", 0)
     if dz and tiling["kind"] != "shift":
         dz += (new[2] - old[2]) * (1 if dz > 0 else -1)
-    return {**tiling, "pitch": -(-tiling["pitch"] * new[0] // old[0]), "dz": dz}
+    return {**tiling, "pitch": -(-tiling["pitch"] * new[a] // old[a]), **({"dz": dz} if "dz" in tiling else {})}
 
 
 def place_name(box: Sequence[int], tiling: Stacking) -> str:
@@ -243,10 +261,7 @@ def place_name(box: Sequence[int], tiling: Stacking) -> str:
 
 
 def volume(box: Coord, tiling: Stacking) -> int:
-    if tiling["kind"] == "none":
-        return box[0] * box[1] * box[2]
-    dy, dz = (abs(tiling.get(k, 0)) if tiling["kind"] != "shift" else 0 for k in ("dy", "dz"))
-    return tiling["pitch"] * (box[1] + dy) * (box[2] + dz)
+    return box_volume(box, tiling)
 
 
 class OfflineArchitect:
@@ -359,9 +374,10 @@ class OfflineArchitect:
 
             def rank(g: tuple[Coord, dict[str, Any]]) -> tuple[float, Coord]:
                 """Volume near the aim, compact, near the wanted period, not tried too often."""
-                (_, y, z), t = g
-                off = abs(t["pitch"] - want) if t["kind"] != "none" else 0
-                return (abs(volume(*g) - aim) / aim + .06 * (abs(y - 4) + abs(z - 5) + off)
+                (x, y, z), t = g
+                tall = t["kind"] != "none" and axis(t) == 1
+                off = 0 if t["kind"] == "none" else abs(x - z) if tall else abs(t["pitch"] - want)
+                return (abs(volume(*g) - aim) / aim + .06 * ((0 if tall else abs(y - 4)) + abs(z - 5) + off)
                         + .35 * (tried[_case("place", *g, goal)] + tried[_case("fit", *g, goal)]), g[0])
 
             aim = .85 * limit if best else min(size * self.ROOMY * 1.1 ** misses, 400)
@@ -502,7 +518,8 @@ def parse_reply(text: str, view: View, author: str = "llm") -> Proposal:
             raise ValueError(f"tiling needs a kind: none, {', '.join(dsl.TILINGS)}")
         p.tiling = dict(NO_TILING) if t["kind"] == "none" else {
             "kind": t["kind"], "pitch": whole("pitch", t.get("pitch"), 1, 16),
-            **{k: whole(k, t.get(k, 0), -8, 8) for k in ("dy", "dz")}}
+            **({"axis": "y"} if t.get("axis") == "y" else {}),
+            **{k: whole(k, t.get(k, 0), -8, 8) for k in (("dx" if t.get("axis") == "y" else "dy"), "dz")}}
     if s := re.search(r"```sketch\s*\n(.*?)```", text, re.S):
         p.sketch = s[1]
         check_sketch(p.sketch, view.task)
@@ -557,14 +574,6 @@ class LLMArchitect:
 # ------------------------------------------------------------------------------------------------
 # exact answers for small boxes
 # ------------------------------------------------------------------------------------------------
-def cp_tiling(box: Coord, t: Stacking) -> Tiling:
-    if t["kind"] == "none":
-        return single(box)
-    if t["kind"] == "shift":
-        return periodic(box, (t["pitch"], t.get("dy", 0), t.get("dz", 0)))
-    return ab_pair(box, (2 * t["pitch"], 0, 0), t["kind"], (0, t.get("dy", 0), t.get("dz", 0)))
-
-
 def diagnose_table(problem: Problem, box: Coord, tiling: Tiling, spots: Mapping[str, Sequence[Coord]],
                    time_limit_s: float = 30.0, per_solve_s: float = 10.0) -> UnsatDiagnosticReport:
     """Which demands of a truth table clash in this box: rows, port positions, or the neighbours in the stack?"""
@@ -693,18 +702,19 @@ class Orchestrator:
         pitch = 0 if task.link else wanted_pitch(task)
         # half of the time for networks that a narrow stack has room for (see ``width_allows``)
         special = [{"no_side": True}] if pitch == 1 else [{"no_lock": True}] if pitch == 2 and task.spec.fsm else []
-        how: dict[str, Any] = dict(kinds=task.kinds, max_loss=task.max_loss, consts=task.consts,
-                                   seconds=seconds / (1 + len(special)), threads=self.threads, seed=self.seed + 1 + len(self.records), want=4000, slack=3,
+        ways = [{"consts": c, **x} for c in task.consts for x in ({}, *special)]
+        how: dict[str, Any] = dict(kinds=task.kinds, max_loss=task.max_loss, seconds=seconds / len(ways),
+                                   threads=self.threads, seed=self.seed + 1 + len(self.records), want=4000, slack=3,
                                    w_yield=2 if "level" in task.modes.values() else 6, t_hi=6, t_lo=.5, sweep=200_000)
         if p.slow:
             how |= dict(t_lo=.3, sweep=600_000)
         if p.sketch:
             s = check_sketch(p.sketch, task)
-            nets = dsl.fill(s, runs, task.modes, **how)
+            nets = dsl.fill(s, runs, task.modes, **{**how, "seconds": seconds}, consts=task.consts[-1])
             origin = f"from sketch ({p.author})"
         else:
-            nets = [n for x in [{}, *special]
-                    for n in search_netlists(p.parts, task.ins, {q: task.modes[q] for q in task.outs}, runs, **how, **x)]
+            modes = {q: task.modes[q] for q in task.outs}
+            nets = [n for x in ways for n in search_netlists(p.parts, task.ins, modes, runs, **how, **x)]
             origin = "from scratch"
         have, new = {_id(k.net) for k in self.known}, []
         tolerant = [n for n in nets if n.tolerance >= .9]
@@ -797,7 +807,7 @@ class Orchestrator:
             if len(good) >= want or not new or time.monotonic() > end:
                 return good[:want]
             jobs = [(self.task, k.net, k.tolerant and not self.task.analog_out, self.runs()) for k in new]
-            for k, (ok, run, variants) in zip(new, pool.map(_check_net, jobs)):
+            for k, (ok, run, variants) in zip(new, pool.map(check_net, jobs)):
                 k.sound = ok
                 if variants:
                     k.net, have = variants[0], {_id(q.net) for q in self.known}
@@ -903,7 +913,7 @@ class Orchestrator:
     def _admit(self, f: Found, box: Coord, tiling: Stacking, v: Verdict, provenance: str, rec: dict[str, Any],
                parent: Design | None = None) -> str:
         """Put a verified layout into the archive, provided that Z3 can prove it too."""
-        f, v = self._clean(f, box, tiling, v)
+        f, v = self.task.tidy(f, box, tiling, v)
         net = json.dumps(asdict(dsl.network_of(f.circuit, f.inputs, f.outputs)))
         d = Design(f, box, dict(tiling), {"stack_volume": stack_volume(f, box, tiling), "max_latency_gt": v.latency_gt,
                                           "component_count": part_count(f.circuit)}, provenance, v.settle_gt, net,
@@ -937,29 +947,12 @@ class Orchestrator:
         rec["dropped"] = rec.get("dropped", 0) + before - len(self.known)
 
     # -- improve a design ---------------------------------------------------------------------------------
-    def _clean(self, f: Found, dims: Coord, tiling: Stacking, v: Verdict, seconds: float = 10
-               ) -> tuple[Found, Verdict]:
-        """Take out every block the circuit works without. The searches leave idle parts behind, and their own
-        states can make the proof with Z3 fail."""
-        end = time.monotonic() + seconds
-        blocks, ports = f.circuit.blocks, {q.coord for q in (*f.inputs, *f.outputs)}
-        # parts first, then dust, then what carried them; from the top down
-        rank = {**dict.fromkeys(TIMED, 0), BlockType.DUST: 1}
-        for c in sorted(blocks.keys() - ports, key=lambda c: (rank.get(blocks[c].block_type, 2), -c[1], c)):
-            if time.monotonic() > end:
-                break
-            g = replace(f, circuit=f.circuit.model_copy(
-                update={"blocks": {q: b for q, b in f.circuit.blocks.items() if q != c}}))
-            if (w := self.task.verify(g, dims, tiling)).ok and w.latency_gt <= v.latency_gt:
-                f, v = g, w
-        return f, v
-
     def _squeeze(self, p: Proposal, rec: dict[str, Any]) -> str:
         """Take planes out of an archived design with its network unchanged."""
         d = list(self.archive)[p.design]
         rec["key"], net = d.key, _netlist(json.loads(d.netlist))
         if any(q[0].startswith("COMP") for q in net.parts):
-            net = _check_net((self.task, net, False, self.runs()))[2][0]
+            net = check_net((self.task, net, False, self.runs()))[2][0]
         texts = self._tighten(d.found, d.dims, d.tiling, net, d.provenance, rec, p.seconds, d)
         return f"design {p.design}: " + ("; ".join(texts) or "no plane of blocks could be taken out")
 
@@ -993,7 +986,7 @@ class Orchestrator:
         problem = Problem.from_spec(self.spec, max(1, d.metrics["max_latency_gt"] // 2))
         start = solution_from_circuit(d.found.circuit, replace(problem, inputs=d.found.inputs, outputs=d.found.outputs))
         sides = lambda name, c, box: c in self._spots(box, d.tiling)[name]  # noqa: E731
-        r = compress(problem, start, d.dims, p.seconds, tiling_for=lambda box: cp_tiling(box, d.tiling),
+        r = compress(problem, start, d.dims, p.seconds, tiling_for=lambda box: stacking(box, d.tiling),
                      free_ports=True, port_spots=sides, workers=self.threads, seed=self.seed + len(self.records),
                      window_time=max(2.0, p.seconds / 8))
         if not r.history:
@@ -1019,7 +1012,7 @@ class Orchestrator:
         where = f"box {box[0]}x{box[1]}x{box[2]}, {stack_text(t)}"
         if box[0] * box[1] * box[2] > 2 * EXACT_LIMIT:
             raise ValueError(f"{where} is too large for a complete search")
-        tiling, spots = cp_tiling(box, t), self._spots(box, t)
+        tiling, spots = stacking(box, t), self._spots(box, t)
         if self.spec.fsm is not None:
             # race="off" leaves out no layout that is free of races, but it cannot find one either
             report, scope = diagnose_fsm(problem_from_spec(self.spec), box, tiling, port_choices=spots,
@@ -1090,7 +1083,7 @@ class Orchestrator:
 
 
 # -- work done in other processes ------------------------------------------------------------------------------
-def _check_net(job: tuple[Task, Netlist, bool, list[Run]]) -> tuple[bool, Run | None, list[Netlist]]:
+def check_net(job: tuple[Task, Netlist, bool, list[Run]]) -> tuple[bool, Run | None, list[Netlist]]:
     """(sound, counterexample, variants with their tick priorities and loss rules, the network itself first). The rules
     rest on the stimuli only, which is enough: every layout is checked in full."""
     task, net, tolerant, runs = job
@@ -1103,7 +1096,8 @@ def _check_net(job: tuple[Task, Netlist, bool, list[Run]]) -> tuple[bool, Run | 
         return False, run, []
     if any(p[0].startswith("COMP") for p in net.parts):
         more = (n for n in repeater_variants(net) if quick(n) and task.sound(n)[0])
-        ways = [loss_orders(n, quick) or loss_rules(n, quick, walk=400) or loss_ranges(n, quick, limit=60)
+        const = any(p[3] or p[5] for p in net.parts)        # only the slower way also learns which levels will do
+        ways = [not const and loss_orders(n, quick) or loss_rules(n, quick, walk=400) or loss_ranges(n, quick, limit=60)
                 for n in [*ways, *islice(more, 4)]]
     return True, None, ways
 
@@ -1162,7 +1156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 __all__ = ["AnthropicClient", "Architect", "Impossible", "Known", "LLMArchitect", "LLMClient", "OfflineArchitect",
-           "Orchestrator", "Proposal", "ScriptedClient", "View", "check_sketch", "cp_tiling", "diagnose_table",
+           "Orchestrator", "Proposal", "ScriptedClient", "View", "check_sketch", "diagnose_table",
            "geometries", "main", "parse_reply"]
 
 if __name__ == "__main__":

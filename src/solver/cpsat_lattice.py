@@ -204,7 +204,8 @@ class Tiling:
         if len(self.translations) == 1:
             a = self.translations[0]
             axis = max(range(3), key=lambda i: abs(a[i]))
-            dims = [X, Y, Z]
+            ends = [_box_of(g, self.box) for g in (IDENTITY, *([self.partner] if self.partner else []))]
+            dims = [max(hi[i] for _, hi in ends) - min(lo[i] for lo, _ in ends) + 1 for i in range(3)]
             dims[axis] = abs(a[axis])
             return dims[0] * dims[1] * dims[2] // half
         if len(self.translations) == 2:
@@ -238,19 +239,20 @@ def periodic(box: Coord, *basis: Coord) -> Tiling:
 
 
 def ab_pair(box: Coord, pair: Coord, transform: str = "mirror_x", stagger: Coord = (0, 0, 0)) -> Tiling:
-    """Alternating A/B stack along x with pair pitch ``pair[0]``; B sits half a pair further.
+    """Alternating A/B stack along x or y with the pair pitch in ``pair``; B sits half a pair further.
 
-    ``mirror_x`` / ``mirror_z`` reflect B inside its slot, ``shift_half`` only moves it.
-    ``stagger`` displaces B in y/z.
+    ``mirror_x`` / ``mirror_z`` reflect B inside its slot, ``turn`` turns it by 180 degrees, ``shift_half`` only
+    moves it. ``stagger`` displaces B in addition.
     """
-    if pair[1] or pair[2] or pair[0] <= 0 or pair[0] % 2:
-        raise ValueError("the pair vector must be (even, 0, 0)")
-    half = pair[0] // 2
-    s = (half + stagger[0], stagger[1], stagger[2])
+    if sorted(map(bool, pair)) != [False, False, True] or max(pair) <= 0 or max(pair) % 2 or pair[2]:
+        raise ValueError("the pair vector must be (even, 0, 0) or (0, even, 0)")
+    s = tuple(p // 2 + q for p, q in zip(pair, stagger))
     if transform == "mirror_x":
         b = Placement(-1, 1, (box[0] - 1 + s[0], s[1], s[2]))
     elif transform == "mirror_z":
         b = Placement(1, -1, (s[0], s[1], box[2] - 1 + s[2]))
+    elif transform == "turn":
+        b = Placement(-1, -1, (box[0] - 1 + s[0], s[1], box[2] - 1 + s[2]))
     elif transform in ("shift_half", "none"):
         b = Placement(1, 1, s)
     else:

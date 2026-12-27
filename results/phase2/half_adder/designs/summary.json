@@ -1,5 +1,22 @@
 [
  {
+  "name": "half_adder_v36_t4_n3",
+  "stack_volume": 36,
+  "max_latency_gt": 4,
+  "component_count": 3,
+  "stacking": "tower, every 4 blocks",
+  "provenance": "CP-SAT from an empty box, network from scratch",
+  "testbench": true,
+  "stack_file": "with levers and lamps",
+  "z3": "proved",
+  "search": "proved",
+  "input_at_least": 15,
+  "output_at_least": {
+   "S": 2,
+   "C": 13
+  }
+ },
+ {
   "name": "half_adder_v48_t6_n9",
   "stack_volume": 48,
   "max_latency_gt": 6,
@@ -9,7 +26,12 @@
   "testbench": true,
   "stack_file": "with levers and lamps",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 1,
+  "output_at_least": {
+   "S": 15,
+   "C": 15
+  }
  },
  {
   "name": "half_adder_v50_t6_n7",
@@ -21,7 +43,12 @@
   "testbench": true,
   "stack_file": "with levers and lamps",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 1,
+  "output_at_least": {
+   "S": 12,
+   "C": 15
+  }
  },
  {
   "name": "half_adder_v56_t6_n5",
@@ -33,6 +60,11 @@
   "testbench": true,
   "stack_file": "with levers and lamps",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 4,
+  "output_at_least": {
+   "S": 15,
+   "C": 14
+  }
  }
 ]

@@ -1,32 +1,25 @@
 //! The unit cell embedded in its periodic surroundings, and its compilation to a flat netlist.
 
 use crate::blocks::*;
+use crate::job::CopyJob;
 
 const R: i32 = 3; // margin around the unit cell seen by redstone reads
 pub const MAX_COMPS: usize = 48;
 pub const MAX_SRC: usize = 56;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tiling {
-    None,
-    /// Copy k is translated by k*(pitch, dy, dz).
-    Shift { pitch: i32, dy: i32, dz: i32 },
-    /// Odd copies are mirrored inside the unit box (along x or z) and shifted by (0, dy, dz).
-    Mirror { pitch: i32, dy: i32, dz: i32, axis_x: bool },
-}
-
 pub struct Geometry {
     pub dims: [i32; 3],
     pub step: [i32; 6],
-    /// extended cell -> copy number (0 = home), NONE for empty space
+    /// extended cell -> copy number (0 = home), EMPTY for empty space; the first claim where boxes overlap
     pub copy: Vec<i8>,
-    /// extended cell -> unit voxel
+    /// extended cell -> unit voxel, likewise
     pub owner: Vec<usize>,
+    /// extended cell -> everything that can fill it: (unit voxel, copy, reflected along x, reflected along z)
+    pub claims: Vec<Vec<(usize, i8, bool, bool)>>,
     /// unit voxel -> its extended home cell
     pub home: Vec<usize>,
-    /// unit voxel -> all its images as (extended cell, mirrored)
-    pub images: Vec<Vec<(usize, bool)>>,
-    pub axis_x: bool,
+    /// unit voxel -> the extended cells of all its images
+    pub images: Vec<Vec<usize>>,
     /// two voxels of different copies fall on the same cell
     pub overlap: Vec<(usize, usize)>,
 }
@@ -34,7 +27,7 @@ pub struct Geometry {
 pub const EMPTY: i8 = i8::MAX;
 
 impl Geometry {
-    pub fn new(dims: [i32; 3], tiling: Tiling) -> Geometry {
+    pub fn new(dims: [i32; 3], copies: &[CopyJob]) -> Geometry {
         let ext = [dims[0] + 2 * R, dims[1] + 2 * R, dims[2] + 2 * R];
         let idx = |x: i32, y: i32, z: i32| ((y * ext[2] + z) * ext[0] + x) as usize;
         let step = [-ext[0], ext[0], 1, -1, ext[2] * ext[0], -ext[2] * ext[0]];
@@ -42,33 +35,19 @@ impl Geometry {
         let n = (dims[0] * dims[1] * dims[2]) as usize;
         let mut g = Geometry {
             dims, step, copy: vec![EMPTY; n_ext], owner: vec![usize::MAX; n_ext], home: vec![0; n], images: vec![vec![]; n],
-            axis_x: matches!(tiling, Tiling::Mirror { axis_x: true, .. }), overlap: vec![],
+            claims: vec![vec![]; n_ext], overlap: vec![],
         };
-        let ks: Vec<i32> = match tiling {
-            Tiling::None => vec![0],
-            _ => vec![0, 1, -1, 2, -2, 3, -3, 4, -4],
-        };
-        for k in ks {
+        for &(k, mx, mz, off) in std::iter::once(&(0, false, false, [0; 3])).chain(copies) {
             for v in 0..n {
                 let [x, y, z] = g.coord(v);
-                let (p, m) = match tiling {
-                    Tiling::None => ([x, y, z], false),
-                    Tiling::Shift { pitch, dy, dz } => ([x + k * pitch, y + k * dy, z + k * dz], false),
-                    Tiling::Mirror { pitch, dy, dz, axis_x } => {
-                        let odd = k.rem_euclid(2);
-                        let (mx, mz) = if odd == 1 {
-                            if axis_x { (dims[0] - 1 - x, z) } else { (x, dims[2] - 1 - z) }
-                        } else {
-                            (x, z)
-                        };
-                        ([mx + k * pitch, y + odd * dy, mz + odd * dz], odd == 1)
-                    }
-                };
+                let p = [if mx { -x } else { x } + off[0], y + off[1], if mz { -z } else { z } + off[2]];
                 let q = [p[0] + R, p[1] + R, p[2] + R];
                 if (0..3).any(|i| q[i] < 0 || q[i] >= ext[i]) {
                     continue;
                 }
                 let e = idx(q[0], q[1], q[2]);
+                g.claims[e].push((v, k, mx, mz));
+                g.images[v].push(e);
                 if g.owner[e] != usize::MAX {
                     if k != 0 {
                         let pair = (g.owner[e].min(v), g.owner[e].max(v));
@@ -79,8 +58,7 @@ impl Geometry {
                     continue;
                 }
                 g.owner[e] = v;
-                g.copy[e] = k as i8;
-                g.images[v].push((e, m));
+                g.copy[e] = k;
                 if k == 0 {
                     g.home[v] = e;
                 }
@@ -184,17 +162,31 @@ pub struct World<'g> {
     pub g: &'g Geometry,
     pub unit: Vec<u8>,
     pub w: Vec<u8>,
+    /// whose block is in a cell; differs from the geometry's tables only where boxes overlap
+    copy: Vec<i8>,
+    owner: Vec<usize>,
     id: Vec<u8>,
 }
 
 impl<'g> World<'g> {
     pub fn new(g: &'g Geometry) -> World<'g> {
-        World { g, unit: vec![AIR; g.n()], w: vec![AIR; g.copy.len()], id: vec![255; g.copy.len()] }
+        let n = g.copy.len();
+        World { g, unit: vec![AIR; g.n()], w: vec![AIR; n], copy: g.copy.clone(), owner: g.owner.clone(), id: vec![255; n] }
     }
     pub fn set(&mut self, v: usize, b: u8) {
         self.unit[v] = b;
-        for &(e, m) in &self.g.images[v] {
-            self.w[e] = if m { mirror(b, self.g.axis_x) } else { b };
+        for &e in &self.g.images[v] {
+            let claims = &self.g.claims[e];
+            let &(o, k, mx, mz) = if claims.len() == 1 {
+                &claims[0]
+            } else {
+                claims.iter().find(|c| self.unit[c.0] != AIR).unwrap_or(&claims[0])
+            };
+            let b = self.unit[o];
+            let b = if mx { mirror(b, true) } else { b };
+            self.w[e] = if mz { mirror(b, false) } else { b };
+            self.copy[e] = k;
+            self.owner[e] = o;
         }
     }
     #[inline]
@@ -202,12 +194,15 @@ impl<'g> World<'g> {
         (e as i32 + self.g.step[d]) as usize
     }
 
+    /// Does the block at `e` stand on (or hang at) a block of its own copy? Each slice must also stand alone.
     pub fn supported(&self, e: usize) -> bool {
         let b = self.w[e];
         if b == DUST || is_diode(b) {
-            is_floor(self.w[self.at(e, D)])
+            let u = self.at(e, D);
+            is_floor(self.w[u]) && self.copy[u] == self.copy[e]
         } else if is_torch(b) {
-            conducts(self.w[self.at(e, OPP[dir(b)])])
+            let u = self.at(e, OPP[dir(b)]);
+            conducts(self.w[u]) && self.copy[u] == self.copy[e]
         } else {
             true
         }
@@ -255,7 +250,7 @@ impl<'g> World<'g> {
         for v in 0..g.n() {
             let e = g.home[v];
             let b = self.w[e];
-            if b == DUST || timed(b) {
+            if self.copy[e] == 0 && (b == DUST || timed(b)) {
                 if !self.supported(e) {
                     net.unsupported += 1;
                 }
@@ -286,14 +281,14 @@ impl<'g> World<'g> {
             let e = net.dust_cell[i];
             mask[i] = self.points(e);
             let mut r = Reads::EMPTY;
-            let linked = link.is_some() && link == Some(g.owner[e]);
+            let linked = link.is_some() && link == Some(self.owner[e]);
             for d in 0..6 {
                 let u = self.at(e, d);
                 let b = self.w[u];
                 if b == RSB {
                     r.cons = 15;
                 } else if is_torch(b) || (is_diode(b) && d < 4 && dir(b) == OPP[d]) {
-                    if g.copy[u] == 0 { r.add(self.id[u], 0) } else if linked { net.link_src.push(g.owner[u]) } else { coup += 1 }
+                    if self.copy[u] == 0 { r.add(self.id[u], 0) } else if linked { net.link_src.push(self.owner[u]) } else { coup += 1 }
                 } else if conducts(b) {
                     self.strong(u, &mut r, &mut coup);
                 }
@@ -305,11 +300,11 @@ impl<'g> World<'g> {
                 let u = self.at(e, d);
                 let b = self.w[u];
                 let mut link = |q: usize| {
-                    if g.copy[q] == 0 {
+                    if self.copy[q] == 0 {
                         f |= 1 << self.id[q]
                     } else if linked {
-                        net.link_src.push(g.owner[q])
-                    } else if link != Some(g.owner[q]) {
+                        net.link_src.push(self.owner[q])
+                    } else if link != Some(self.owner[q]) {
                         coup += 1
                     }
                 };
@@ -332,7 +327,7 @@ impl<'g> World<'g> {
         }
         for (k, &p) in ports.iter().enumerate() {
             let e = g.home[p];
-            if self.w[e] == DUST {
+            if self.w[e] == DUST && self.copy[e] == 0 {
                 direct[self.id[e] as usize].add((nc + k) as u8, 0);
             }
         }
@@ -386,20 +381,20 @@ impl<'g> World<'g> {
                 if conducts(q) {
                     self.power(back, &mask, net, &mut rear, &mut coup);
                 } else if q == DUST {
-                    if g.copy[back] == 0 { rear.merge(&net.dust[self.id[back] as usize], 0) } else { coup += 1 }
+                    if self.copy[back] == 0 { rear.merge(&net.dust[self.id[back] as usize], 0) } else { coup += 1 }
                 } else if q == RSB {
                     rear.cons = 15;
                 } else if is_torch(q) || (is_diode(q) && dir(q) == d) {
-                    if g.copy[back] == 0 { rear.add(self.id[back], 0) } else { coup += 1 }
+                    if self.copy[back] == 0 { rear.add(self.id[back], 0) } else { coup += 1 }
                 }
                 for sd in SIDES[d] {
                     let u = self.at(e, sd);
                     let q = self.w[u];
                     if is_diode(q) && dir(q) == OPP[sd] {
-                        if g.copy[u] == 0 { side.add(self.id[u], 0) } else { coup += 1 }
+                        if self.copy[u] == 0 { side.add(self.id[u], 0) } else { coup += 1 }
                     } else if k != Kind::Rep {
                         if q == DUST {
-                            if g.copy[u] == 0 { side.merge(&net.dust[self.id[u] as usize], 0) } else { coup += 1 }
+                            if self.copy[u] == 0 { side.merge(&net.dust[self.id[u] as usize], 0) } else { coup += 1 }
                         } else if q == RSB {
                             side.cons = 15;
                         }
@@ -422,27 +417,25 @@ impl<'g> World<'g> {
     /// Strong power in the conductor at `c`.
     #[inline]
     fn strong(&self, c: usize, r: &mut Reads, coup: &mut u32) {
-        let g = self.g;
         let below = self.at(c, D);
         if is_torch(self.w[below]) {
-            if g.copy[below] == 0 { r.add(self.id[below], 0) } else { *coup += 1 }
+            if self.copy[below] == 0 { r.add(self.id[below], 0) } else { *coup += 1 }
         }
         for d in 0..4 {
             let u = self.at(c, d);
             let b = self.w[u];
             if is_diode(b) && dir(b) == OPP[d] {
-                if g.copy[u] == 0 { r.add(self.id[u], 0) } else { *coup += 1 }
+                if self.copy[u] == 0 { r.add(self.id[u], 0) } else { *coup += 1 }
             }
         }
     }
     /// Strong or weak power in the conductor at `c`.
     fn power(&self, c: usize, mask: &[u8; 64], net: &Net, r: &mut Reads, coup: &mut u32) {
-        let g = self.g;
         self.strong(c, r, coup);
         for d in 0..4 {
             let u = self.at(c, d);
             if self.w[u] == DUST {
-                if g.copy[u] == 0 {
+                if self.copy[u] == 0 {
                     let i = self.id[u] as usize;
                     if mask[i] >> OPP[d] & 1 == 1 {
                         r.merge(&net.dust[i], 0);
@@ -454,7 +447,7 @@ impl<'g> World<'g> {
         }
         let a = self.at(c, U);
         if self.w[a] == DUST {
-            if g.copy[a] == 0 { r.merge(&net.dust[self.id[a] as usize], 0) } else { *coup += 1 }
+            if self.copy[a] == 0 { r.merge(&net.dust[self.id[a] as usize], 0) } else { *coup += 1 }
         }
     }
     pub fn node_id(&self, v: usize) -> u8 {

@@ -1,19 +1,20 @@
 //! Job vocabulary shared by the two searches: stackings, ports and input waveforms.
 
-use crate::world::Tiling;
 use serde::Deserialize;
 
 pub type RawBlock = (i32, i32, i32, String, String, u8);
 
-#[derive(Deserialize, Clone)]
+/// One other copy of the module: its number, whether it is reflected along x and z, and where the origin goes.
+pub type CopyJob = (i8, bool, bool, [i32; 3]);
+
+#[derive(Deserialize, Clone, Default)]
 pub struct TilingJob {
-    pub kind: String,
+    /// all copies that can touch the module
     #[serde(default)]
-    pub pitch: i32,
+    pub copies: Vec<CopyJob>,
+    /// from one copy to the next
     #[serde(default)]
-    pub dy: i32,
-    #[serde(default)]
-    pub dz: i32,
+    pub step: [i32; 3],
 }
 #[derive(Deserialize, Clone)]
 pub struct PortJob {
@@ -59,15 +60,5 @@ pub fn mode(s: &str) -> Mode {
         "toggle" => Mode::Toggle,
         "level" => Mode::Level,
         _ => Mode::Bool,
-    }
-}
-
-pub fn tiling(j: &TilingJob) -> Tiling {
-    match j.kind.as_str() {
-        "none" => Tiling::None,
-        "shift" => Tiling::Shift { pitch: j.pitch, dy: j.dy, dz: j.dz },
-        "mirror_x" => Tiling::Mirror { pitch: j.pitch, dy: j.dy, dz: j.dz, axis_x: true },
-        "mirror_z" => Tiling::Mirror { pitch: j.pitch, dy: j.dy, dz: j.dz, axis_x: false },
-        k => panic!("unknown tiling {k}"),
     }
 }

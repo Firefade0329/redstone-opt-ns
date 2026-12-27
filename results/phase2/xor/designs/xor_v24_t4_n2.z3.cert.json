@@ -1,0 +1,301 @@
+{
+  "format": 1,
+  "circuit_name": "xor",
+  "circuit_sha256": "38bc8152d56cd4fd750ba61b9d204100e4e52174628dc78b2680a4232d3415ee",
+  "circuit": {
+    "name": "xor",
+    "blocks": [
+      [
+        0,
+        0,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        2,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        0,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        1,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        0,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        1,
+        "COMP_SUB",
+        "N",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        1,
+        2,
+        0,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        2,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        0,
+        "GLASS",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        1,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        2,
+        "DUST",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        1,
+        3,
+        "SOLID",
+        "U",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        0,
+        "COMP_CMP",
+        "E",
+        1,
+        0
+      ],
+      [
+        2,
+        2,
+        1,
+        "DUST",
+        "U",
+        1,
+        0
+      ]
+    ],
+    "metadata": {
+      "dims": [
+        3,
+        3,
+        4
+      ],
+      "tiling": {
+        "kind": "turn",
+        "axis": "y",
+        "pitch": 2
+      },
+      "inputs": [
+        {
+          "name": "A",
+          "coord": [
+            0,
+            1,
+            1
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "behind_diode": false,
+          "allowed_blocks": null
+        },
+        {
+          "name": "B",
+          "coord": [
+            2,
+            1,
+            2
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "behind_diode": false,
+          "allowed_blocks": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "S",
+          "coord": [
+            2,
+            2,
+            0
+          ],
+          "domain": "binary_15",
+          "drive_mode": "auto",
+          "shared_across_slices": false,
+          "behind_diode": false,
+          "allowed_blocks": null
+        }
+      ]
+    }
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "A",
+        "coord": [
+          0,
+          1,
+          1
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "behind_diode": false
+      },
+      {
+        "name": "B",
+        "coord": [
+          2,
+          1,
+          2
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "behind_diode": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "S",
+        "coord": [
+          2,
+          2,
+          0
+        ],
+        "domain": "binary_15",
+        "drive_mode": "auto",
+        "shared_across_slices": false,
+        "behind_diode": false
+      }
+    ]
+  },
+  "property": "xor: outputs = F(inputs) within 4 gt after any input change",
+  "method": "z3/fixpoint",
+  "result": "proved",
+  "reason": "",
+  "assumptions": [
+    "game rules as in docs/PHYSICS.md, 1 gt resolution; holds for every order of same-priority ticks and every arrival moment of inputs within a gt",
+    "inputs change only after the previous change has settled"
+  ],
+  "steps": [],
+  "stats": {
+    "parts": 2,
+    "conditions": 2
+  },
+  "z3_version": "5.5.0",
+  "wall_time_s": 0.133,
+  "queries": [
+    {
+      "name": "equivalence",
+      "file": "xor_v24_t4_n2.z3.0.smt2.gz",
+      "sha256": "f9ebc53410fee8936cf3d524ae7ac8e6d517b0e7a75cf4255d5a3ec3de0b195d",
+      "expected": "unsat"
+    }
+  ]
+}

@@ -8,6 +8,8 @@
   "provenance": "from scratch",
   "testbench": true,
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 1,
+  "output_at_least": {}
  }
 ]

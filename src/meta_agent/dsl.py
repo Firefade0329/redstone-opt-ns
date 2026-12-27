@@ -20,6 +20,8 @@ the box, the stacking, the cells of the ports and single fixed blocks.
     stack shift 3 0 0
     port CLK at z0 z1
 
+A tower is written ``stack KIND PITCH DX DZ up``.
+
 Parts: ``not(R)`` torch, ``repeaterN(R)`` with optional ``locked by R``, ``(R) - (R)`` subtracting comparator,
 ``(R) if >= (R)`` comparing one, ``HOLE(R)`` or ``HOLE(R)(R)`` any kind with these rear and side reads.
 ``R`` is an OR of names, each with the dust steps lost on the way (``CLK-2``; ``CLK~`` leaves them open), and
@@ -36,6 +38,7 @@ from typing import Any
 from ..core.circuit import Circuit
 from ..core.spec import PortSpec, load_physics
 from ..core.types import BlockState, BlockType, Coord, Direction, block
+from ..lattice.stacking import KINDS as TILINGS
 from ..physics.rules import Component, DustNode, Netlist as FlatNetlist, Reads
 from ..physics.simulator import StaticRedstoneSimulator
 from ..solver.anneal import Run
@@ -43,7 +46,6 @@ from ..solver.place_route import KINDS, Netlist, search_netlists
 from ..verifier.explicit import flatten
 
 FACES = ("x0", "x1", "y0", "y1", "z0", "z1")
-TILINGS = ("shift", "mirror_x", "mirror_z")
 ANY_KIND = frozenset(KINDS)
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 
@@ -122,7 +124,8 @@ class Sketch:
         if self.box:
             out.append("box {} {} {}".format(*self.box))
         if self.tiling:
-            out.append("stack {kind} {pitch} {dy} {dz}".format(**self.tiling))
+            t, up = self.tiling, self.tiling.get("axis") == "y"
+            out.append(f"stack {t['kind']} {t['pitch']} {t.get('dx' if up else 'dy', 0)} {t.get('dz', 0)}" + " up" * up)
         out += [f"port {n} at " + " ".join(c if isinstance(c, str) else cell(c) for c in at)
                 for n, at in self.ports.items()]
         out += [f"link {a} -> {b}" for a, b in self.links]
@@ -272,10 +275,11 @@ def parse(text: str) -> Sketch:
         elif word == "box" and numbers and len(numbers) == 3 and min(numbers) > 0:
             s.box = tuple(numbers)  # type: ignore[assignment]
         elif word == "stack":
-            m = re.fullmatch(rf"({'|'.join(TILINGS)})\s+(\d+)\s+(-?\d+)\s+(-?\d+)", rest)
+            m = re.fullmatch(rf"({'|'.join(TILINGS)})\s+(\d+)\s+(-?\d+)\s+(-?\d+)(\s+up)?", rest)
             if not m or int(m[2]) < 1:
-                raise fail(f"expected: stack {'|'.join(TILINGS)} PITCH DY DZ")
-            s.tiling = dict(kind=m[1], pitch=int(m[2]), dy=int(m[3]), dz=int(m[4]))
+                raise fail(f"expected: stack {'|'.join(TILINGS)} PITCH DY DZ, or for a tower PITCH DX DZ up")
+            s.tiling = dict(kind=m[1], pitch=int(m[2]), dz=int(m[4]), **({"axis": "y", "dx": int(m[3])} if m[5] else
+                                                                          {"dy": int(m[3])}))
         elif word == "port" and (m := re.fullmatch(rf"({_NAME})\s+at\s+(.+)", rest)):
             at: list[str | Coord] = []
             for t in re.findall(r"\([^()]*\)|\S+", m[2]):

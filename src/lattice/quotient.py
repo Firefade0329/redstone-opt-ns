@@ -251,17 +251,17 @@ class ABPair:
 
 def ab_pair(circuit: Circuit, transform: str = "mirror_x", shift: Coord = (1, 0, 0),
             basis: Iterable[Sequence[int]] | None = None) -> ABPair:
-    """Build module B from A: reflect A inside its own bounding box, then move it by ``shift``.
+    """Build module B from A: reflect or turn A inside its own bounding box, then move it by ``shift``.
 
-    ``transform`` is ``mirror_x``, ``mirror_z``, ``shift_half`` or ``none`` (the last two only move).
+    ``transform`` is ``mirror_x``, ``mirror_z``, ``turn`` (180 degrees), ``shift_half`` or ``none`` (these only move).
     Without ``basis`` the pair repeats along the main horizontal axis of ``shift`` (vertically only
     for a purely vertical shift) with twice that step, so the other parts of the shift alternate
     (A low, B high, A low, ...) instead of adding up.
     """
-    if transform not in ("mirror_x", "mirror_z", "shift_half", "none"):
+    if transform not in ("mirror_x", "mirror_z", "turn", "shift_half", "none"):
         raise ValueError(f"unknown A/B transform {transform!r}")
     lo, hi = circuit.bounding_box()
-    mx, mz = transform == "mirror_x", transform == "mirror_z"
+    mx, mz = transform in ("mirror_x", "turn"), transform in ("mirror_z", "turn")
     t = Transform(mirror_x=mx, mirror_z=mz, turns=0,
                   shift=(shift[0] + (lo[0] + hi[0] if mx else 0), shift[1], shift[2] + (lo[2] + hi[2] if mz else 0)))
     if basis is None:

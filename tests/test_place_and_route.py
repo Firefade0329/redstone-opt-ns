@@ -105,7 +105,7 @@ def test_model_and_simulator_read_layouts_alike(start):
         fixed = {v: [c.get(v)] for v in product(*(range(m) for m in dims))}
 
         def fits(n: Netlist) -> bool:
-            r = embed(n, dims, [InPort(p.name, [p.coord], True) for p in ins],
+            r = embed(n, dims, [InPort(p.name, [p.coord], True, mixed=True) for p in ins],
                       [OutPort(p.name, "level", [p.coord], analog=True) for p in outs], exact=True, domains=fixed,
                       prune=False)
             assert r.status in ("FEASIBLE", "INFEASIBLE")
@@ -322,6 +322,8 @@ def test_a_part_may_drive_an_inlet_that_carries_other_signals_too():
     solid, dust = block("SOLID"), block("DUST")
     task, f = or_slice({(0, 0, 0): solid, (1, 0, 0): solid, (0, 0, 1): solid, (0, 1, 0): dust, (0, 1, 1): dust,
                         (1, 1, 0): block("REPEATER", "E")}, (1, 1, 0), 2, {"CI": [0, 1, 0], "B": [0, 1, 1]})
+    for p in task.spec.ports.inputs:
+        p.behind_diode = True
     box, tiling = (2, 2, 2), {"kind": "shift", "pitch": 2, "dy": 0, "dz": 0}
     v = task.verify(f, box, tiling)
     assert v.ok, v.reason

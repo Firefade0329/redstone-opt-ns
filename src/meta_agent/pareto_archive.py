@@ -22,6 +22,7 @@ from ..export.testbench import TestbenchError
 from ..lattice.symmetry import canonical_key
 from ..solver.anneal import Found
 from ..verifier import write_certificate
+from .strength import weakest_input, weakest_output
 from .task import NO_TILING, Task
 
 METRICS = ("stack_volume", "max_latency_gt", "component_count")
@@ -51,6 +52,8 @@ class Design:
                              "full" if self.tiling["kind"] == "none" else "mirror")
         t = self.tiling
         step = (t["kind"], t.get("pitch", 0), abs(t.get("dy", 0)), abs(t.get("dz", 0)))
+        if t.get("axis") == "y":
+            step += ("y", abs(t.get("dx", 0)))
         return hashlib.sha256(repr((form, step)).encode()).hexdigest()[:16]
 
     def to_json(self) -> dict[str, Any]:
@@ -168,6 +171,8 @@ class ParetoArchive:
                                   f"{check.settle_gt} gt after the last input change")
             row["z3"] = proof.status + (f" ({proof.reason})" if proof.reason else "")
             row["search"] = "proved" if check.ok else f"FAILED: {check.reason}"
+            row["input_at_least"] = weakest_input(task, f)
+            row["output_at_least"] = weakest_output(task, f)
             out.append(row)
         (d / "summary.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
         return out
@@ -197,8 +202,11 @@ def _export_row(task: Task, m: Design, path: Path, mc_version: str) -> str:
 def stack_text(t: Mapping[str, Any]) -> str:
     if t["kind"] == "none":
         return "free-standing"
-    word = {"shift": "every", "mirror_x": "mirrored in x every", "mirror_z": "mirrored in z every"}[t["kind"]]
-    off = "".join(f", {t[k]:+d} {k[1]}" for k in ("dy", "dz") if t.get(k))
+    word = {"shift": "every", "mirror_x": "mirrored in x every", "mirror_z": "mirrored in z every",
+            "turn": "turned by 180 degrees every"}[t["kind"]]
+    if t.get("axis") == "y":
+        word = f"tower, {word}"
+    off = "".join(f", {t[k]:+d} {k[1]}" for k in ("dx", "dy", "dz") if t.get(k))
     return f"{word} {t['pitch']} block{'s' if t['pitch'] > 1 else ''}{off}"
 
 

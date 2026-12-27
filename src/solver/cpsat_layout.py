@@ -26,6 +26,7 @@ from ortools.sat.python import cp_model
 
 from ..core.spec import PortSpec
 from ..core.types import AIR, BlockState, BlockType, Coord, offset_coord
+from ..lattice.stacking import copy_at, period
 from .anneal import Found, InPort, OutPort
 from .cpsat_lattice import Placement, Tiling, periodic, single
 from .cpsat_physics import Builder, Encoder, Level, Structure, World, neg, palette_states
@@ -47,17 +48,15 @@ class EmbedResult:
 
 
 def stacking(dims: Coord, tiling: Mapping[str, Any], linked: bool = False) -> Tiling:
-    """A stacking as the searches write it (``kind``, ``pitch``, ``dy``, ``dz``), for the encoder."""
+    """A stacking as the searches write it (see ``lattice.stacking``), for the encoder."""
     kind = tiling.get("kind", "none")
     if kind == "none":
         return single(dims)
-    step = (tiling["pitch"], tiling.get("dy", 0), tiling.get("dz", 0))
     if kind == "shift":
-        return Tiling(dims, translations=(step,), phases=3) if linked else periodic(dims, step)
-    x, _, z = dims
-    m = Placement(-1, 1, (x - 1 + step[0], step[1], step[2])) if kind == "mirror_x" else \
-        Placement(1, -1, (step[0], step[1], z - 1 + step[2]))
-    return Tiling(dims, translations=((2 * step[0], 0, 0),), partner=m)
+        return Tiling(dims, translations=(period(tiling),), phases=3) if linked else periodic(dims, period(tiling))
+    g = copy_at(dims, tiling, 1)
+    odd = Placement(-1 if g.mirror_x else 1, -1 if g.mirror_z else 1, g.shift)
+    return Tiling(dims, translations=(period(tiling),), partner=odd)
 
 
 def _palette(net: Netlist, wires: Iterable[str]) -> list[str]:

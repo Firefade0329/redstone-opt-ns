@@ -79,17 +79,17 @@ def test_task_files(name, tmp_path):
 def test_rails_that_never_agree():
     """Input vectors that the table leaves out never occur, in the exhaustive check and in the proof. Asked for
     all sixteen vectors the same circuit fails."""
-    c = Circuit.from_json((ROOT / "results/phase2/half_adder_dual_rail_1rt.json").read_text())
-    f, s = Found(c, *ports_from_metadata(c)), spec("half_adder_dual_rail")
+    f = Found.load(ROOT / "results/phase2/half_adder_dual_rail/designs/half_adder_dual_rail_v18_t2_n3.json")
+    s, dims = spec("half_adder_dual_rail"), tuple(f.circuit.metadata["dims"])
     task = Task.of(s)
-    v = task.verify(f, (3, 3, 4))
+    v = task.verify(f, dims)
     assert v.ok and v.latency_gt == 2
     assert task.prove(f, v.settle_gt).ok
     rows = [s.truth_table[0].model_copy(update={
         "inputs": dict(zip(task.ins, x)), "outputs": {"S": x[0] ^ x[1], "C": x[0] & x[1]}})
         for x in product((0, ON), repeat=4)]
     every = Task.of(s.model_copy(update={"truth_table": rows}))
-    assert not every.verify(f, (3, 3, 4)).ok
+    assert not every.verify(f, dims).ok
     assert not every.prove(f, v.settle_gt).ok
 
 
@@ -463,7 +463,7 @@ def test_idle_parts_are_taken_out(tmp_path):
     g = replace(f, circuit=f.circuit.model_copy(update={"blocks": {**f.circuit.blocks, **idle}}))
     v = o.task.verify(g, (3, 4, 7), STACK3)
     assert v.ok
-    h, w = o._clean(g, (3, 4, 7), STACK3, v)
+    h, w = o.task.tidy(g, (3, 4, 7), STACK3, v)
     assert w.ok and w.latency_gt <= v.latency_gt
     assert h.circuit.blocks.items() <= f.circuit.blocks.items() and part_count(h.circuit) == part_count(f.circuit)
 
@@ -492,7 +492,7 @@ def test_task_files_keep_all_their_limits():
 
 
 def test_stack_files_of_ports_whose_names_end_in_a_digit(tmp_path):
-    path = ROOT / "results/phase2/xor/designs/xor_v32_t4_n5.json"
+    path = ROOT / "results/phase2/xor/designs/xor_v28_t2_n2.json"
     raw, f = spec("xor").model_dump(), Found.load(path)
     names = dict(zip((p["name"] for p in raw["ports"]["inputs"]), ("A0", "A1")))
     for p in raw["ports"]["inputs"]:

@@ -9,7 +9,11 @@
   "testbench": true,
   "stack_file": "with levers and lamps",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 1,
+  "output_at_least": {
+   "Q": 15
+  }
  },
  {
   "name": "ab_t_flip_flop_v48_t8_n5",
@@ -21,6 +25,10 @@
   "testbench": true,
   "stack_file": "with levers and lamps",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 3,
+  "output_at_least": {
+   "Q": 15
+  }
  }
 ]

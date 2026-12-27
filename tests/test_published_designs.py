@@ -9,6 +9,7 @@ import pytest
 from src.core.circuit import Circuit
 from src.core.spec import CircuitSpec
 from src.export.litematic_io import import_litematic
+from src.meta_agent.strength import weakest_input, weakest_output
 from src.meta_agent.task import Task, part_count, stack_volume
 from src.solver.anneal import Found
 from src.solver.lns import ports_from_metadata
@@ -32,6 +33,7 @@ def test_published_design(folder: Path, row: dict):
     assert v.ok, v.reason
     assert (stack_volume(f, dims, tiling), v.latency_gt, part_count(c)) == \
         (row["stack_volume"], row["max_latency_gt"], row["component_count"])
+    assert (weakest_input(task, f), weakest_output(task, f)) == (row["input_at_least"], row["output_at_least"])
     assert row["z3"] == row["search"] == "proved"
     assert (folder / f"{row['name']}.z3.cert.json").exists()
     assert shape(import_litematic(folder / f"{row['name']}.litematic")) == shape(c)

@@ -8,7 +8,7 @@ lattice:
   bounding_hint: {max_x: 6, max_y: 5, max_z: 6}
 ports:
   inputs:
-  - {name: D, coord: [0, 1, 0], domain: analog_15}
+  - {name: D, coord: [0, 1, 0], domain: analog_15, behind_diode: true}
   - {name: WE, coord: [2, 1, 0], domain: binary_15}
   outputs:
   - {name: Q, coord: [0, 1, 5], domain: analog_15}

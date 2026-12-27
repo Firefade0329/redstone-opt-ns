@@ -8,7 +8,7 @@
 use crate::blocks::*;
 use crate::judge::*;
 use crate::netlist::{kind_of, RawPart};
-use crate::job::{mode, tiling, Mode, PortJob, RawBlock, Run, TilingJob};
+use crate::job::{mode, Mode, PortJob, RawBlock, Run, TilingJob};
 use crate::sim::Rng;
 use crate::world::*;
 use serde::Deserialize;
@@ -98,7 +98,7 @@ fn bits(v: &[(u8, u8)]) -> u64 {
 }
 
 fn prepare(job: LayoutJob) -> Prepared {
-    let geo = Geometry::new(job.dims, tiling(&job.tiling));
+    let geo = Geometry::new(job.dims, &job.tiling.copies);
     let n = geo.n();
     let goals = job.netlists.iter().map(|t| {
         let mut g = Goal::default();
@@ -419,11 +419,9 @@ impl<'p> Placer<'p> {
             return (f64::INFINITY, None);
         }
         let mut e = self.net.couplings as f64 * 5.0 + self.net.unsupported as f64 * 4.0;
-        for &(a, b) in &geo.overlap {
-            if self.world.unit[a] != AIR && self.world.unit[b] != AIR {
-                e += 6.0;
-            }
-        }
+        let unit = &self.world.unit;
+        let clashes = geo.overlap.iter().filter(|&&(a, b)| unit[a] != AIR && unit[b] != AIR).count();
+        e += clashes as f64 * 6.0;
         for v in 0..geo.n() {
             let b = self.world.unit[v];
             if b != AIR {
@@ -475,7 +473,7 @@ impl<'p> Placer<'p> {
             if let Some(l) = linked {
                 // everything the neighbours feed into the linked port must be this output
                 let port = geo.coord(self.ports[l.1]);
-                let t = &p.job.tiling;
+                let t = p.job.tiling.step;
                 let mut have = 0u64;
                 for &v in &self.net.link_src {
                     if self.label[v] != FREE {
@@ -485,7 +483,7 @@ impl<'p> Placer<'p> {
                     }
                     ok.push(v);
                 }
-                wrong += self.pin(have, want, 0, 0, &[[port[0] + t.pitch, port[1] + t.dy, port[2] + t.dz]], false);
+                wrong += self.pin(have, want, 0, 0, &[[port[0] + t[0], port[1] + t[1], port[2] + t[2]]], false);
                 ok.truncate(1);
             } else {
                 let mut far = 12;
@@ -569,7 +567,7 @@ impl<'p> Placer<'p> {
         if bad > 0 {
             return (e + 1.0 + (bad as f64 * 0.05).min(3.0) + (off as f64 * 0.4).min(3.0), None);
         }
-        if self.net.couplings > 0 || self.net.unsupported > 0 {
+        if self.net.couplings > 0 || self.net.unsupported > 0 || clashes > 0 {
             return (e, None);
         }
         (e, Some(Solution { out: picks.iter().zip(&v.pick).map(|(q, &i)| q[i]).collect(), latency: v.latency }))

@@ -4,11 +4,13 @@
 
     python scripts/publish.py configs/benchmarks/half_adder.yaml OUT layout.json:"how it was found" ...
 
-Every layout goes through the exhaustive check inside its stack; module, test bench, layout and certificates
-land in ``OUT/designs``. All layouts are kept, also those that another one beats.
+Every layout goes through the exhaustive check inside its stack and loses the blocks it does not need. Module, test
+bench, layout and certificates land in ``OUT/designs``. All layouts are kept, also those that another one beats, and
+designs that are there already stay unless ``--remove`` names them. Afterwards run ``scripts/catalog.py``.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from collections.abc import Mapping, Sequence
@@ -38,11 +40,27 @@ def load(path: str | Path) -> tuple[Found, tuple[int, int, int], dict[str, Any],
     return Found(c, *ports), tuple(m.get("dims") or m["box"]), dict(tiling), m.get("found_by", "")
 
 
+def merge(folder: Path, old: Sequence[Mapping[str, Any]], new: Sequence[Mapping[str, Any]], gone: Sequence[str]) -> None:
+    """One summary for the designs that were there and the new ones."""
+    names = {r["name"] for r in new} | set(gone)
+    rows = [*(r for r in old if r["name"] not in names), *new]
+    rows.sort(key=lambda r: (r["stack_volume"], r["max_latency_gt"]))
+    (folder / "summary.json").write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
+    for n in gone:
+        for p in (*folder.glob(f"{n}.*"), *folder.glob(f"{n}_testbench.*"), *folder.glob(f"{n}_x4.*")):
+            p.unlink()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    spec_file, out, *files = sys.argv[1:] if argv is None else argv
-    spec = CircuitSpec.from_yaml(spec_file)
+    ap = argparse.ArgumentParser(description="Check layouts and write them out with files for the game and proofs.")
+    ap.add_argument("spec")
+    ap.add_argument("out", help="folder of the task; designs that are there already stay")
+    ap.add_argument("layouts", nargs="*", metavar='FILE:"how it was found"')
+    ap.add_argument("--remove", nargs="+", default=[], metavar="NAME", help="designs to take out")
+    a = ap.parse_args(argv)
+    spec, folder = CircuitSpec.from_yaml(a.spec), Path(a.out) / "designs"
     task, archive = Task.of(spec), ParetoArchive()
-    for entry in files:
+    for entry in a.layouts:
         path, _, how = entry.partition(":")
         f, dims, tiling, found_by = load(path)
         f.circuit.name = spec.name
@@ -50,6 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not v.ok:
             print(f"{path}: refuted, {v.reason}")
             return 1
+        f, v = task.tidy(f, dims, tiling, v)
         net = network_of(f.circuit, f.inputs, f.outputs)
         archive.members.append(Design(
             f, dims, tiling, {"stack_volume": stack_volume(f, dims, tiling), "max_latency_gt": v.latency_gt,
@@ -57,7 +76,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             how or found_by or "unknown", v.settle_gt, json.dumps({"parts": net.parts, "outs": net.outs,
                                                                    "inputs": net.inputs, "outputs": net.outputs}),
             v.next_slice))
-    rows = archive.export(spec, Path(out) / "designs")
+    summary = folder / "summary.json"
+    old = json.loads(summary.read_text(encoding="utf-8")) if summary.exists() else []
+    rows = archive.export(spec, folder)
+    merge(folder, old, rows, a.remove)
     for r in rows:
         print(json.dumps(r))
     return 0 if all(r["z3"] == "proved" and r["search"] == "proved" for r in rows) else 1

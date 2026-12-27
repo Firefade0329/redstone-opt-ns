@@ -7,7 +7,8 @@ can be read from it, and the neighbouring copies are the same variables seen fro
 * a dust cell knows a source if one drives it directly or if a feeding dust next to it knows the source
   (exactly: nothing unwanted can hide, and every claim is backed by a chain of dust that starts at the source),
 * a pin has to find precisely the sources that the netlist names,
-* across the boundary no signal is read at all, except where a linked output meets the linked input.
+* across the boundary no signal is read at all, except where a linked output meets the linked input,
+* where the boxes of neighbouring copies overlap, a cell that one of them fills is empty in the other.
 
 Dust runs are at most ``max_run`` steps; levels are not modelled otherwise, so this is meant for netlists that
 work with any wire length, or as a proposal that is simulated afterwards. With ``exact=True`` the losses at
@@ -15,9 +16,11 @@ comparator pins are fixed to the netlist's values or its ``slack`` ranges, and i
 netlist's ``faces`` say which parts have to point straight at a repeater or comparator.
 
 ``INFEASIBLE`` is a proof for the netlist, box and blocks, under these conditions: every part stands on (and
-hangs at) blocks of its own copy, and reads blocks of its own copy only; inputs arrive on dust; outputs are taken
-from dust, a torch, or a repeater or comparator that faces outwards; a linked output that joins several parts reaches
-the next copy as one wire, or every one of its parts drives the inlet directly.
+hangs at) blocks of its own copy, and reads blocks of its own copy only; inputs arrive on dust, or also as
+power in a solid block where the port says so (``on_blocks``), and nothing else flows out through an input (unless it is
+``mixed``); outputs are taken from dust, a torch, or a repeater or
+comparator that faces outwards; a linked output that joins several parts reaches the next copy as one wire, or every
+one of its parts drives the inlet directly.
 """
 from __future__ import annotations
 
@@ -35,6 +38,7 @@ from ..core.circuit import Circuit
 from ..core.spec import PortSpec
 from ..core.types import (AIR, BlockState, BlockType, Coord, Direction, HORIZONTAL_DIRS, block, left_dir, offset_coord,
                           opposite_dir, right_dir)
+from ..lattice.stacking import copies_near, copy_at
 from .anneal import Found, InPort, OutPort
 from .place_route import Netlist
 
@@ -42,46 +46,47 @@ T, D = BlockType, Direction
 KIND = {"TORCH": T.TORCH, "REPEATER": T.REPEATER, "COMP_CMP": T.COMP_CMP, "COMP_SUB": T.COMP_SUB}
 WIRES = ("SOLID", "GLASS", "DUST")
 ALL_DIRS = (*HORIZONTAL_DIRS, D.U, D.D)
-FLIP = {"x": {D.E: D.W, D.W: D.E}, "z": {D.N: D.S, D.S: D.N}, "": {}}
+FLIP = {(x, z): {**({D.E: D.W, D.W: D.E} if x else {}), **({D.N: D.S, D.S: D.N} if z else {})}
+        for x in (False, True) for z in (False, True)}
+#: mirrored along x, mirrored along z (both: turned by 180 degrees)
+Flip = tuple[bool, bool]
+PLAIN: Flip = (False, False)
 
 
 def supported(net: Netlist, dims: Coord, tiling: Mapping[str, Any] | None,
               domains: Mapping[Coord, Iterable[BlockState]] | None = None) -> bool:
-    """Interlocking copies, dotted dust and constant levels at torches and repeaters are left to ``cpsat_layout``."""
+    """Dotted dust and constant levels at torches and repeaters are left to ``cpsat_layout``."""
     if any(s.dust_dot for states in (domains or {}).values() for s in states):
         return False
-    boxes = [t for _, t, _ in Stack(dims, tiling or {}).copies]
-    return not any((p[3] or p[5]) and not p[0].startswith("COMP") for p in net.parts) and all(
-        any(abs(x) >= m for x, m in zip(t, dims)) for t in boxes[1:])
+    return not any((p[3] or p[5]) and not p[0].startswith("COMP") for p in net.parts)
 
 
 class Stack:
-    """Where a cell next to the module lies: (cell of the module, copy, mirrored axis)."""
+    """Which cells of which copies lie at a place in or next to the module: (cell of the module, copy, flip)."""
 
     def __init__(self, dims: Coord, tiling: Mapping[str, Any]) -> None:
-        self.dims, kind = dims, tiling.get("kind", "none")
-        self.copies: list[tuple[int, Coord, str]] = [(0, (0, 0, 0), "")]
-        if kind == "none":
-            return
-        p, dy, dz = tiling["pitch"], tiling.get("dy", 0), tiling.get("dz", 0)
-        for r in (-1, 1, -2, 2):
-            if kind == "shift":
-                self.copies.append((r, (r * p, r * dy, r * dz), ""))
-            elif r % 2 == 0:
-                self.copies.append((r, (r * p, 0, 0), ""))
-            else:
-                # odd copies are mirrored; the pair (0, 1) repeats every 2 * pitch
-                self.copies.append((r, (r * p, dy, dz), kind[-1]))
+        self.dims = dims
+        self.copies = [(0, copy_at(dims, {"kind": "none"}, 0)), *copies_near(dims, {"kind": "none", **tiling})]
+        self._seen: dict[Coord, list[tuple[Coord, int, Flip]]] = {}
 
-    def locate(self, c: Coord) -> tuple[Coord, int, str] | None:
-        for r, t, axis in self.copies:
-            q = [x - y for x, y in zip(c, t)]
-            if axis:
-                i = "xyz".index(axis)
-                q[i] = self.dims[i] - 1 - q[i]
-            if all(0 <= x < m for x, m in zip(q, self.dims)):
-                return (q[0], q[1], q[2]), r, axis
-        return None
+    def inside(self, c: Coord) -> bool:
+        return all(0 <= x < m for x, m in zip(c, self.dims))
+
+    def all(self, c: Coord) -> list[tuple[Coord, int, Flip]]:
+        """Everything that may fill the place ``c``, the module itself first."""
+        if c not in self._seen:
+            out = []
+            for r, g in self.copies:
+                x, y, z = (a - b for a, b in zip(c, g.shift))
+                q = (-x if g.mirror_x else x, y, -z if g.mirror_z else z)
+                if self.inside(q):
+                    out.append((q, r, (g.mirror_x, g.mirror_z)))
+            self._seen[c] = out
+        return self._seen[c]
+
+    def clashes(self) -> set[tuple[Coord, Coord]]:
+        """Cells of the module that fall on the same place in the stack; a cell may even clash with itself."""
+        return {(min(v, q), max(v, q)) for v in product(*map(range, self.dims)) for q, r, _ in self.all(v) if r}
 
 
 class _Model:
@@ -198,10 +203,10 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
             if home is not None and max(abs(x - y) for x, y in zip(v, home)) > radius:
                 continue
             for d in dirs:
-                back = stack.locate(offset_coord(v, opposite_dir(d)))
+                back = offset_coord(v, opposite_dir(d))
                 floor = k is T.TORCH or v[1] > 0
                 # what a part reads or stands on belongs to its own copy
-                own = back[1] == 0 if back else k is not T.TORCH and not pins_of[i][0]
+                own = stack.inside(back) or not stack.all(back) and k is not T.TORCH and not pins_of[i][0]
                 state = block(k, d, delay if k is T.REPEATER else 1)
                 if own and floor and may(v, state):
                     spots[v, d] = (
@@ -214,6 +219,14 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     for spots in put:
         for (v, _), a in spots.items():
             here[v].append(a)
+    full: dict[Coord, Any] = {}
+
+    def filled(v: Coord) -> Any:
+        """The literal "there is a block at ``v``"."""
+        if v not in full:
+            full[v] = b.some(f"full{v}", [*(table[v] for table in wire.values()), *here[v]])
+        return full[v]
+
     for v in cells:
         blocks_here = [*(table[v] for table in wire.values()), *here[v]]
         if any(x is True for x in blocks_here):
@@ -223,48 +236,59 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
             if not may(v, AIR):
                 b.add(*blocks_here)
 
+    for v, q in stack.clashes():
+        b.add(no(filled(v)), no(filled(q)))
+    shared: dict[tuple[int, Coord], Any] = {}
+
     def at(table: Mapping[Coord, Any], c: Coord) -> Any:
-        q = stack.locate(c)
-        return table[q[0]] if q else False
+        """The literal "``table`` holds at the place ``c``", whichever copy fills it."""
+        there = stack.all(c)
+        if len(there) < 2:
+            return table[there[0][0]] if there else False
+        if (id(table), c) not in shared:
+            shared[id(table), c] = b.some(f"at{c}", [table[q] for q, _, _ in there])
+        return shared[id(table), c]
 
-    def turned(d: D, axis: str) -> D:
-        return FLIP[axis].get(d, d)
+    def turned(d: D, flip: Flip) -> D:
+        return FLIP[flip].get(d, d)
 
-    def part_at(i: int, c: Coord, d: D) -> tuple[Any, int]:
-        """(literal, copy): part ``i`` at a cell of the stack, pointing in world direction ``d``."""
-        q = stack.locate(c)
-        return (put[i].get((q[0], turned(d, q[2])), False), q[1]) if q else (False, 0)
+    def part_at(i: int, c: Coord, d: D) -> list[tuple[Any, int]]:
+        """(literal, copy) for every copy whose part ``i`` may be at ``c`` and point in world direction ``d``."""
+        return [(a, r) for q, r, flip in stack.all(c) if (a := put[i].get((q, turned(d, flip)), False)) is not False]
 
     torch = [{v: b.some(f"t{i}{v}", [put[i].get((v, d), False) for d in (D.U, *HORIZONTAL_DIRS)]) for v in cells}
              if kinds[i] is T.TORCH else None for i in range(n)]
     torches = {v: b.some(f"torch{v}", [t[v] for t in torch if t is not None]) for v in cells}
     floor_ok = {v: b.some(f"floor{v}", [table[v] for t, table in wire.items() if t is not T.DUST]) for v in cells}
     for v in cells:
-        under = at(floor_ok, offset_coord(v, D.D))
-        q = stack.locate(offset_coord(v, D.D))
-        b.add(no(dust[v]), under if q and q[1] == 0 else False)
+        b.add(no(dust[v]), floor_ok.get(offset_coord(v, D.D), False))
     for i, spots in enumerate(put):
         for (v, d), a in spots.items():
             if kinds[i] is T.TORCH:
                 b.add(no(a), solid[offset_coord(v, opposite_dir(d))])
             else:
-                b.add(no(a), at(floor_ok, offset_coord(v, D.D)))
+                b.add(no(a), floor_ok[offset_coord(v, D.D)])
 
     # -- ports ----------------------------------------------------------------------------------------------
     linked_in = port_of[link[1]] if link else -1
     linked_out = {s for s, _ in net.outs[list(net.outputs).index(link[0])]} if link else set()
-    entry: dict[int, dict[Coord, Any]] = {}
+    entry: dict[int, dict[Coord, Any]] = {}                     # inputs on dust
+    host: dict[int, dict[Coord, Any]] = {}                      # inputs that power a solid block
+    alone_on: dict[int, bool] = {}                              # nothing else may flow out through this port
     for p in inputs:
-        spots = {v: b.var(f"{p.name}@{v}") for v in (p.cells if p.cells is not None else cells)
-                 if dust[v] is not False}
-        if not spots:
+        spots, blocks_ = ({v: b.var(f"{p.name}{word}{v}") for v in (p.cells if p.cells is not None else cells)
+                           if ok and table[v] is not False}
+                          for word, table, ok in (("@", dust, True), ("#", solid, p.on_blocks)))
+        if not spots and not blocks_:
             return "INFEASIBLE", None, {"why": f"no cell for port {p.name}"}
-        b.one(spots.values())
-        for v, a in spots.items():
-            b.add(no(a), dust[v])
-        entry[port_of[p.name]] = spots
+        b.one([*spots.values(), *blocks_.values()])
+        for table, some in ((dust, spots), (solid, blocks_)):
+            for v, a in some.items():
+                b.add(no(a), table[v])
+        entry[port_of[p.name]], host[port_of[p.name]] = spots, blocks_
+        alone_on[port_of[p.name]] = not p.mixed
     for v in cells:
-        b.m.add_at_most_one([a[v] for a in entry.values() if v in a])
+        b.m.add_at_most_one([a[v] for a in (*entry.values(), *host.values()) if v in a])
 
     lacks: dict[tuple[Any, ...], Any] = {}
 
@@ -289,10 +313,9 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
         for i in range(n):
             into = []
             if kinds[i] is T.TORCH:
-                q = stack.locate(offset_coord(v, D.D))
-                into.append(((torch[i] or {})[q[0]], q[1]) if q else (False, 0))
+                into += [((torch[i] or {})[q], r) for q, r, _ in stack.all(offset_coord(v, D.D))]
             else:
-                into += [part_at(i, offset_coord(v, d), opposite_dir(d)) for d in HORIZONTAL_DIRS]
+                into += [x for d in HORIZONTAL_DIRS for x in part_at(i, offset_coord(v, d), opposite_dir(d))]
             for a, r in into:
                 if r and a is not False:
                     # strong power from the next copy may only end in a block that nothing reads
@@ -300,6 +323,18 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                     for d in ALL_DIRS:
                         b.add(no(w), no(at(dust, offset_coord(v, d))))
             strong[v, i] = b.every(f"strong{v}{i}", [solid[v], b.some(f"into{v}{i}", [a for a, r in into if not r])])
+        for p in inputs:
+            if p.on_blocks == "strong" and v in host[port_of[p.name]]:
+                strong[v, port_of[p.name]] = host[port_of[p.name]][v]
+
+    for v in cells:
+        # a slice has to work at the end of the stack as well: a wire that climbs, from one copy to another too, may
+        # only be cut by a block that is there whenever the wire is
+        over = [(solid[q], r) for q, r, _ in stack.all(offset_coord(v, D.U)) if r]
+        for (x, cut), d in product(over, HORIZONTAL_DIRS):
+            for q, r, _ in stack.all(offset_coord(offset_coord(v, d), D.U)):
+                if not min(0, r) <= cut <= max(0, r):
+                    b.add(no(dust[v]), no(x), no(dust[q]))
 
     if link:
         forward = b.var("forward")                              # copy k drives copy k + 1, not k - 1
@@ -332,18 +367,16 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     for v in cells:
         roof = no(at(solid, offset_coord(v, D.U)))
         backing: dict[int, list[Any]] = defaultdict(list)
-        for i in range(n):
+        for i in range(block_level):
             direct = []
             for d in ALL_DIRS:
                 u = offset_coord(v, d)
-                q = stack.locate(u)
-                if q is None:
-                    continue
-                if kinds[i] is T.TORCH:
-                    direct.append(((torch[i] or {})[q[0]], q[1]))
-                elif d in HORIZONTAL_DIRS:
-                    direct.append(part_at(i, u, opposite_dir(d)))
-                direct.append((strong[q[0], i], q[1]))
+                if i < n and kinds[i] is not T.TORCH and d in HORIZONTAL_DIRS:
+                    direct += part_at(i, u, opposite_dir(d))
+                for q, r, _ in stack.all(u):
+                    if i < n and kinds[i] is T.TORCH:
+                        direct.append(((torch[i] or {})[q], r))
+                    direct.append((strong.get((q, i), False), r))
             for a, r in direct:
                 if a is False:
                     continue
@@ -354,8 +387,11 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                     b.when(far[v, i] == 0, a, dust[v])
                     backing[i].append(a)
         for d in ALL_DIRS if const and dust[v] is not False else ():
-            # neighbouring copies carry the same block, so its level is no crosstalk
-            a = at(source, offset_coord(v, d))
+            u = offset_coord(v, d)
+            for q, r, _ in stack.all(u):
+                if r:                                      # no crosstalk, but a slice must not count on it
+                    b.add(no(dust[v]), no(source[q]))
+            a = source.get(u, False)
             b.add(no(a), no(dust[v]), has[v, block_level])
             if a is not False:
                 b.when(far[v, block_level] == 0, a, dust[v])
@@ -363,15 +399,19 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
         for s, spots in entry.items():
             a = spots.get(v, False)
             b.add(no(a), has[v, s])
+            for other in sources if alone_on[s] else ():
+                if other != s:
+                    b.add(no(a), no(has[v, other]))
+                    b.add(no(host[s].get(v, False)), no(strong.get((v, other), False)))
             if a is not False:
                 b.when(far[v, s] == 0, a)
             backing[s].append(a)
         for d in HORIZONTAL_DIRS:
             w = offset_coord(v, d)
             wall, hi, lo = at(solid, w), offset_coord(w, D.U), offset_coord(w, D.D)
-            for u, when in ((w, ()), (hi, (wall, roof)), (lo, (no(wall),))):
-                q = stack.locate(u)
-                if q is None or dust[v] is False or dust[q[0]] is False or any(x is False for x in when):
+            for u, when, q in ((u, when, q) for u, when in ((w, ()), (hi, (wall, roof)), (lo, (no(wall),)))
+                               for q in stack.all(u)):
+                if dust[v] is False or dust[q[0]] is False or any(x is False for x in when):
                     continue
                 f = b.every(f"feeds{u}>{v}", [dust[v], dust[q[0]], *when])
                 if q[1] == 0:
@@ -410,12 +450,8 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                for v in cells}
 
     def along(c: Coord, d: D) -> Any:
-        q = stack.locate(c)
-        if q is None:
-            return False
-        e = turned(d, q[2])
-        return b.some(f"along{c}{d.name}", [put[i].get((q[0], x), False) for i in range(n) if kinds[i] is T.REPEATER
-                                            for x in (e, opposite_dir(e))])
+        return b.some(f"along{c}{d.name}", [a for i in range(n) if kinds[i] is T.REPEATER
+                                            for x in (d, opposite_dir(d)) for a, _ in part_at(i, c, x)])
 
     joined: dict[tuple[Coord, D], Any] = {}
     for v in cells:
@@ -427,15 +463,15 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
             up = b.every(f"up{v}{d.name}", [roof, at(floor_ok, u), at(dust, offset_coord(u, D.U))])
             down = b.every(f"down{v}{d.name}", [no(at(solid, u)), at(dust, offset_coord(u, D.D))])
             joined[v, d] = b.some(f"joined{v}{d.name}",
-                                  [at(dust, u), at(torches, u), at(compare, u), at(source, u), at(target, u), along(u, d), up, down])
+                                  [*(at(some, u) for some in (dust, torches, compare, source, target)), along(u, d),
+                                   up, down])
     points = {(v, d): b.some(f"points{v}{d.name}", [joined[v, d], b.every(
         f"alone{v}{d.name}", [no(joined[v, left_dir(d)]), no(joined[v, right_dir(d)])])]) for v, d in joined}
 
     for v in cells:
         weak = []
-        for d in (*HORIZONTAL_DIRS, D.U):
-            q = stack.locate(offset_coord(v, d))
-            if q is None or dust[q[0]] is False or solid[v] is False:
+        for d, q in ((d, q) for d in (*HORIZONTAL_DIRS, D.U) for q in stack.all(offset_coord(v, d))):
+            if dust[q[0]] is False or solid[v] is False:
                 continue
             aims = True if d is D.U else points[q[0], turned(opposite_dir(d), q[2])]
             w = b.every(f"weak{v}{d.name}", [solid[v], dust[q[0]], aims])
@@ -445,11 +481,13 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                 weak.append((q[0], w))
         for s in sources:
             backing2 = []
-            if s < n:
-                b.add(no(strong[v, s]), has[v, s])
-                backing2.append(strong[v, s])
-                if exact and strong[v, s] is not False:
-                    b.when(far[v, s] == 0, strong[v, s])
+            full_power = strong.get((v, s), host[s].get(v) if s in host else None)
+            own = full_power is not None
+            if own:
+                b.add(no(full_power), has[v, s])
+                backing2.append(full_power)
+                if exact and full_power is not False:
+                    b.when(far[v, s] == 0, full_power)
             for u, w in weak:
                 b.add(no(w), no(has[u, s]), has[v, s])
                 a = b.every(f"soaks{u}>{v}{s}", [w, has[u, s]])
@@ -463,7 +501,7 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
                 for k, (x, a) in enumerate(zip(picks, backing2)):
                     b.add(no(x), a)
                     if a is not False:
-                        b.when(far[v, s] >= (0 if s < n and k == 0 else far[weak[k - (s < n)][0], s]), x)
+                        b.when(far[v, s] >= (0 if own and k == 0 else far[weak[k - own][0], s]), x)
             b.add(no(has[v, s]), no(solid[v]), *backing2)
             if s < n and kinds[s] is T.TORCH:
                 lit = (torch[s] or {})[v]
@@ -503,8 +541,10 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
         reads: dict[Coord, list[Any]] = defaultdict(list)
         for (v, d), a in put[i].items():
             back = offset_coord(v, opposite_dir(d))
-            if stack.locate(back):
+            if stack.inside(back):
                 reads[back].append(a)
+                for q, r, _ in stack.all(back)[1:]:
+                    b.add(no(a), no(filled(q)))
             if kinds[i] is T.TORCH:
                 continue
             for s in range(n):
@@ -521,35 +561,32 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
             nearest: dict[int, list[Any]] = defaultdict(list)
             for e in (left_dir(d), right_dir(d)):
                 u = offset_coord(v, e)
-                q = stack.locate(u)
-                if q is None:
+                if not stack.all(u):
                     continue
-                for s in range(n):
-                    if kinds[s] is T.TORCH:
-                        continue
-                    x, r = part_at(s, u, opposite_dir(e))
+                for s, x, r in ((s, x, r) for s in range(n) if kinds[s] is not T.TORCH
+                                for x, r in part_at(s, u, opposite_dir(e))):
                     if r or s not in lock:
                         b.add(no(a), no(x))
                     else:
                         found[s].append(x)
                         nearest[s].append(x)
-                        if (i, 4, s) in loss and x is not False:
+                        if (i, 4, s) in loss:
                             b.when(loss[i, 4, s] == 0, a, x)
                 if kinds[i] is T.REPEATER:
                     continue
+                own_level = source.get(u, False)
                 if block_level in lock:
-                    found[block_level].append(at(source, u))
-                    nearest[block_level].append(at(source, u))
-                    if (i, 4, block_level) in loss and at(source, u) is not False:
-                        b.when(loss[i, 4, block_level] == 0, a, at(source, u))
+                    found[block_level].append(own_level)
+                    nearest[block_level].append(own_level)
+                    if (i, 4, block_level) in loss and own_level is not False:
+                        b.when(loss[i, 4, block_level] == 0, a, own_level)
                 elif const:
-                    b.add(no(a), no(at(source, u)))
-                if dust[q[0]] is False:
-                    continue
-                if q[1]:
-                    b.add(no(a), no(dust[q[0]]))
-                    continue
-                for s in sources:
+                    b.add(no(a), no(own_level))
+                for q, r, _ in stack.all(u):
+                    if r:
+                        b.add(no(a), no(dust[q]))
+                        b.add(no(a), no(source[q]))
+                for s in sources if stack.inside(u) and dust[u] is not False else ():
                     if s not in lock:
                         b.add(no(a), no(dust[u]), no(has[u, s]))
                         continue
@@ -697,7 +734,12 @@ def route(net: Netlist, dims: Coord, inputs: Sequence[InPort], outputs: Sequence
     def spec(p: InPort | OutPort, v: Coord) -> PortSpec:
         return PortSpec(name=p.name, coord=v, domain="analog_15" if p.analog else "binary_15")
 
-    ins = [spec(p, next(v for v, a in entry[port_of[p.name]].items() if on(a))) for p in inputs]
+    ins = []
+    for p in inputs:
+        ways = {**host[port_of[p.name]], **{v: a for v, a in entry[port_of[p.name]].items() if on(a)}}
+        ins.append(spec(p, next(v for v, a in ways.items() if on(a))))
+        if on(host[port_of[p.name]].get(ins[-1].coord, False)):
+            ins[-1] = ins[-1].model_copy(update={"drive_mode": p.on_blocks})
     outs = []
     for p in outputs:
         if p.name in exits:
@@ -731,8 +773,8 @@ def _tap(stack: Stack, inlet: Coord, sources: set[int], put: Sequence[Mapping[tu
     for v, a in carries.items():
         if on(a):
             sides = [offset_coord(v, d) for d in HORIZONTAL_DIRS]
-            around = [stack.locate((x, y + dy, z)) for x, y, z in sides for dy in (0, 1, -1)]
-            reach[v] = any(q and q[1] and q[0] == inlet for q in around)
+            around = [q for x, y, z in sides for dy in (0, 1, -1) for q in stack.all((x, y + dy, z))]
+            reach[v] = any(r and q == inlet for q, r, _ in around)
     if reach:
         return max(reach, key=lambda v: reach[v])
     return next(v for (v, _), a in put[min(sources)].items() if on(a))

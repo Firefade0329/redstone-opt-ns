@@ -198,7 +198,7 @@ class LayoutGrower:
     def _beyond(self, v: Coord) -> list[Coord]:
         """The cells of this copy that lie next to ``v`` of a neighbouring one."""
         stack = Stack(self.dims, self.tiling)
-        return [q[0] for d in HORIZONTAL_DIRS if (q := stack.locate(offset_coord(v, d))) and q[1]]
+        return [q for d in HORIZONTAL_DIRS for q, r, _ in stack.all(offset_coord(v, d)) if r]
 
     def _states(self) -> list[BlockState]:
         kinds = sorted({f"REPEATER:{p[1]}" if p[0] == "REPEATER" else p[0] for p in self.net.parts})

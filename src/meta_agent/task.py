@@ -15,6 +15,7 @@ slices with truth tables makes it a ripple adder. The stack is then checked as w
 from __future__ import annotations
 
 import random
+import time
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import product
@@ -25,7 +26,8 @@ from ..core.circuit import Circuit
 from ..core.spec import CircuitSpec, PortSpec
 from ..core.types import TIMED, BlockType, Coord
 from ..lattice.quotient import ABPair, Lattice, isolation_check
-from ..lattice.symmetry import Transform
+from ..lattice.stacking import PAIRS, axis, copy_at, period
+from ..lattice.stacking import step as stack_step
 from ..physics.rules import placement_problems
 from ..physics.simulator import StaticRedstoneSimulator, tile
 from ..solver.anneal import Found, InPort, OutPort, Run, Segment
@@ -34,6 +36,8 @@ from ..verifier import RippleChain, explicit, prove_combinational, prove_integra
 from ..verifier.explicit import CheckResult, Environment, Move, TraceStep
 from ..verifier.z3_closure import PulseEdge
 from ..verifier.z3_equiv import ProofResult, listed
+from ..verifier.access import backflow, port_access
+from ..verifier.ends import end_effects
 from .dsl import mismatches, netlist_simulator
 
 Levels = Mapping[str, int]
@@ -53,16 +57,14 @@ def trimmed(f: Found) -> tuple[Coord, Coord]:
 
 def copies(f: Found, dims: Coord, tiling: Tiling) -> Lattice | ABPair | None:
     """The stacking as the lattice module understands it. ``dims`` is the box the layout was searched in,
-    because mirrored copies are reflected inside that box."""
-    kind = tiling["kind"]
-    if kind == "none":
+    because mirrored and turned copies stay inside that box."""
+    if tiling["kind"] == "none":
         return None
-    p, dy, dz = tiling["pitch"], tiling.get("dy", 0), tiling.get("dz", 0)
-    if kind == "shift":
-        return Lattice([(p, dy, dz)])
-    mx = kind == "mirror_x"
-    t = Transform(mirror_x=mx, mirror_z=not mx, shift=(p + (dims[0] - 1) * mx, dy, dz + (dims[2] - 1) * (not mx)))
-    return ABPair(f.circuit, t.circuit(f.circuit), t, Lattice([(2 * p, 0, 0)]))
+    lattice = Lattice([period(tiling)])
+    if tiling["kind"] == "shift":
+        return lattice
+    odd = copy_at(dims, tiling, 1)
+    return ABPair(f.circuit, odd.circuit(f.circuit), odd, lattice)
 
 
 def stack_volume(f: Found, dims: Coord, tiling: Tiling) -> int:
@@ -102,8 +104,8 @@ class Task:
     def of(spec: CircuitSpec) -> "Task":
         if len(spec.lattice.basis) > 1 or len(spec.lattice.carry_links) > 1:
             raise ValueError("the search supports stacking along one axis with at most one carry link")
-        if any(b[0] <= 0 for b in spec.lattice.basis):
-            raise ValueError("stacks grow along x; turn the module so that its basis reads [pitch, 0, 0]")
+        if any(max(b[:2]) <= 0 or b[0] and b[1] or b[2] for b in spec.lattice.basis):
+            raise ValueError("stacks grow along x or y; turn the module so that its basis reads [pitch, 0, 0]")
         if spec.fsm is None:
             return TruthTask(spec)
         tr = spec.fsm.transitions
@@ -138,23 +140,27 @@ class Task:
     #: how often each kind of part is tried (no annotation: a dataclass field would hide the subclasses' values)
     kinds = None
     max_loss = 2
-    consts = False
+    #: networks without and with redstone blocks as constant levels
+    consts = (False, True)
 
     def port_cells(self, box: Coord, tiling: Tiling, as_input: bool) -> list[Coord]:
-        """Faces that stay reachable: all four sides of a free-standing module, the two z faces in a stack along x.
-        Two rows of mirrored copies hide the inner z face from each other, so there it is the outer one or the top."""
+        """Faces that stay reachable: all four sides of a free-standing module or a tower, the two z faces in a stack
+        along x. Two rows of mirrored copies hide the inner z face from each other, so there it is the outer one or
+        the top."""
         x, y, z = box
         sides, dz = {0, z - 1}, tiling.get("dz", 0)
-        rows = tiling["kind"].startswith("mirror") and dz != 0
+        around = tiling["kind"] == "none" or axis(tiling) == 1
+        rows = tiling["kind"] in PAIRS and dz != 0
         if rows:
             sides = {0 if dz > 0 else z - 1}
         return [(a, b, c) for a in range(x) for b in range(1 if as_input else 0, y) for c in range(z)
-                if c in sides or (rows and b == y - 1) or (tiling["kind"] == "none" and a in (0, x - 1))]
+                if c in sides or (rows and b == y - 1) or (around and not rows and a in (0, x - 1))]
 
     def in_ports(self, box: Coord, tiling: Tiling) -> list[InPort]:
         linked = self.link[1] if self.link and tiling["kind"] != "none" else None
         cells = self.port_cells(box, tiling, True)
-        return [InPort(p.name, None if p.name == linked else cells, p.domain == "analog_15")
+        return [InPort(p.name, None if p.name == linked else cells, p.domain == "analog_15",
+                       "" if p.name == linked or p.domain == "analog_15" else "weak", p.behind_diode)
                 for p in self.spec.ports.inputs]
 
     def out_ports(self, box: Coord, tiling: Tiling) -> list[OutPort]:
@@ -293,13 +299,17 @@ class Task:
         return tuple(v if self.modes[k] == "level" else v > 0 for k, v in out.items())
 
     def verify(self, f: Found, dims: Coord, tiling: Tiling = NO_TILING) -> Verdict:
-        """Exhaustive check of the module, isolation from its neighbours, and the linked stack."""
+        """Exhaustive check of the module, no signals flowing out through its inputs, isolation from its neighbours in
+        the middle and at the ends of a stack, the linked stack, and whether every port can still be wired up."""
         if bad := placement_problems(f.circuit):            # e.g. a torch that hangs on the next copy
             return Verdict(False, f"cannot stand alone: {bad[0][1]} at {bad[0][0]}")
         r, latency, settle = self.explore_fastest(
             lambda order, seed: StaticRedstoneSimulator(f.circuit, f.inputs, f.outputs, order=order, seed=seed))
         if not r.ok:
             return Verdict(False, r.reason, r, self.from_trace(r), latency)
+        apart = {p.name for p in self.spec.ports.inputs if p.behind_diode}
+        if mixed := sorted(backflow(f.circuit, f.inputs, f.outputs).keys() - apart):
+            return Verdict(False, f"other signals flow out through input {', '.join(mixed)}", r, None, latency)
         cell = copies(f, dims, tiling)
         if cell is not None:
             links = [{"from": self.link[0], "to": self.link[1]}] if self.link else []
@@ -307,16 +317,44 @@ class Task:
             iso = isolation_check(module, f.inputs, f.outputs, lattice, carry_links=links)
             if not iso.ok:
                 return Verdict(False, "neighbouring copies influence each other", r, None, latency)
+            if why := end_effects(f.circuit, f.inputs, f.outputs, dims, tiling):
+                return Verdict(False, f"a slice at the end of the stack works differently: {why}", r, None, latency)
             if self.link:
                 if tiling["kind"] != "shift":
                     raise ValueError("carry links need a stack by plain translation")
                 # the search accepts a link to either neighbour
-                steps = [tuple(k * tiling.get(a, 0) for a in ("pitch", "dy", "dz")) for k in (1, -1)]
+                steps = [tuple(k * a for a in stack_step(tiling)) for k in (1, -1)]
                 whys = [self.check_stack(f, d) for d in steps]
                 if all(whys):
                     return Verdict(False, f"the linked stack fails: {max(whys, key=len)}", r, None, latency)
+                if shut := self.shut(f, dims, tiling):
+                    return Verdict(False, shut, r, None, latency)
                 return Verdict(True, str(r), r, None, latency, settle, steps[whys.index("")])
+        if shut := self.shut(f, dims, tiling):
+            return Verdict(False, shut, r, None, latency)
         return Verdict(True, str(r), r, None, latency, settle)
+
+    def shut(self, f: Found, dims: Coord, tiling: Tiling) -> str:
+        """Ports that no wire reaches any more when all neighbours are in place ("" if there are none)."""
+        linked = self.link if self.link and tiling["kind"] != "none" else ()
+        got = port_access(f.circuit, f.inputs, f.outputs, dims, tiling, linked)
+        return "" if got.ok else f"no way found to wire up {', '.join(got.blocked)} once the copies are in place"
+
+    def tidy(self, f: Found, dims: Coord, tiling: Tiling, v: Verdict, seconds: float = 10) -> tuple[Found, Verdict]:
+        """Take out every block the circuit works without. The searches leave idle parts behind, and their own
+        states can make the proof with Z3 fail."""
+        end = time.monotonic() + seconds
+        blocks, ports = f.circuit.blocks, {q.coord for q in (*f.inputs, *f.outputs)}
+        # parts first, then dust, then what carried them; from the top down
+        rank = {**dict.fromkeys(TIMED, 0), BlockType.DUST: 1}
+        for c in sorted(blocks.keys() - ports, key=lambda c: (rank.get(blocks[c].block_type, 2), -c[1], c)):
+            if time.monotonic() > end:
+                break
+            g = replace(f, circuit=f.circuit.model_copy(
+                update={"blocks": {q: b for q, b in f.circuit.blocks.items() if q != c}}))
+            if (w := self.verify(g, dims, tiling)).ok and w.latency_gt <= v.latency_gt:
+                f, v = g, w
+        return f, v
 
     def from_trace(self, r: CheckResult) -> Run | None:
         if not r.trace:
@@ -724,7 +762,7 @@ class LatchTask(Task):
 # ------------------------------------------------------------------------------------------------
 class IntegratorTask(Task):
     kinds = {"TORCH": 1.0, "REPEATER": 1.0, "COMP_CMP": 1.0, "COMP_SUB": 4.0}
-    max_loss, consts = 1, True
+    max_loss, consts = 1, (True,)
 
     def setup(self) -> None:
         self.both, steps = False, {}

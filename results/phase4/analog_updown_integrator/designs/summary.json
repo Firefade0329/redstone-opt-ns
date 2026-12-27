@@ -8,7 +8,9 @@
   "provenance": "from scratch",
   "testbench": true,
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 15,
+  "output_at_least": {}
  },
  {
   "name": "analog_updown_integrator_v45_t6_n5",
@@ -19,6 +21,8 @@
   "provenance": "from scratch",
   "testbench": true,
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 1,
+  "output_at_least": {}
  }
 ]

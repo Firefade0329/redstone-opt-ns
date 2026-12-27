@@ -64,6 +64,9 @@ class PortSpec(BaseModel):
     domain: Literal["binary_15", "analog_15"] = "binary_15"
     drive_mode: Literal["auto", "strong", "weak", "direct", "rear_feed"] = "auto"
     shared_across_slices: bool = False
+    #: the signal arrives through a repeater, comparator or torch, so that the wire at an input may carry other signals
+    #: too; without it they would flow back into the circuit that drives the input
+    behind_diode: bool = False
     allowed_blocks: list[BlockType] | None = None
 
     @field_validator("allowed_blocks", mode="before")
@@ -82,7 +85,9 @@ class LatticeSpec(BaseModel):
     basis: list[Coord] = Field(default_factory=list)
     bounding_hint: dict[str, int] = Field(default_factory=dict)
     crosstalk_neighbors: list[Coord] = Field(default_factory=list)
-    ab_transform: Literal["mirror_x", "mirror_z", "shift_half", "none"] = "mirror_x"
+    #: directions in which slices may be stacked: rows along x, towers along y
+    axes: list[Literal["x", "y"]] = Field(default_factory=lambda: ["x", "y"])
+    ab_transform: Literal["mirror_x", "mirror_z", "turn", "shift_half", "none"] = "mirror_x"
     carry_links: list[dict[str, str]] = Field(default_factory=list)
 
     @model_validator(mode="after")

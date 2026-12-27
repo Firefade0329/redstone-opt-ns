@@ -1,0 +1,165 @@
+# 成品目录里要人写的部分：名字、提醒、实测记录。
+# 格数、延迟、元件数、堆叠方式一律由 scripts/catalog.py 从 summary.json 读，不要写在这里。
+# 改完运行：python scripts/catalog.py
+
+intro: |
+  每片格数 = 堆叠时每片摊到的格子数，1 gt = 0.05 秒。文件名里的 `v36_t8_n5` 就是每片 36 格、最慢 8 gt、5 个元件。
+
+  - **输入至少**：输入亮着时至少要有多强（红石粉每走一格弱 1）。写着 15 的，接口前一格要放一个中继器，否则可能算错；
+    写着 1 的，随便多弱都行。它们没有算进格数。
+  - **输出至少**：输出亮着时最弱有多强，也就是后面还能直接接多长的红石粉。
+
+  这两项是模拟出来的，不在证明里；证明按输入满强度算。
+
+  每节里有一条折起来的“接法”：坐标从模块最西、最下、最北的一格 (0, 0, 0) 算起，往东、往上、往南为正，中继器的朝向是信号走的方向。
+  叠起来的时候，每一片的接法跟着那一片一起转。照这样接，已经查过不会影响电路；换别的接法时，紧挨着模块的红石粉可能改变里面走线的形状，
+  接完要试一遍。
+
+  每个成品旁边有这些文件：
+
+  - `名字.litematic`：单个模块；`名字_testbench.litematic`：接好拉杆和红石灯的单个模块；`名字_x4.litematic`：四片叠在一起
+  - `名字.json`：同一个布局的文本格式，带盒子大小和堆叠方式，给程序读
+  - `名字.z3.cert.json`、`*.smt2.gz`、`名字.search.cert.json`：两道证明的证书
+
+designs:
+  - title: 半加器
+    folder: phase2/half_adder
+    task: configs/benchmarks/half_adder.yaml
+    what: 两个一位数相加，给出“和” S 与“进位” C。
+    note: |
+      **选哪个？** 36 格的最小也最快，但两个输入都要满强度，“和”也可能很弱（只有 2，要接远就紧挨着放一个中继器）。
+      48 格的输入多弱都行，输出总是满强度。
+
+  - title: 双轨半加器
+    folder: phase2/half_adder_dual_rail
+    task: configs/benchmarks/half_adder_dual_rail.yaml
+    what: 每个输入同时给正反两根线（A 和 NA、B 和 NB），所以只要 2 gt 就能出结果。
+    note: |
+      占地没有算上把输入变成正反两根线的那部分电路。
+
+      这个电路很挤，接线要照下面的接法来：A 和 B 是用红石粉指着方块，不能把中继器直接怼进方块；NB 要从底下的方块送进来，
+      红石粉或中继器从侧面直接接都会算错。
+
+  - title: 异或门
+    folder: phase2/xor
+    task: configs/benchmarks/xor.yaml
+    what: 两个输入不一样时输出亮。
+
+  - title: T 触发器
+    folder: phase3/t_flip_flop
+    task: configs/benchmarks/t_flip_flop.yaml
+    what: 按一下翻转一次，4–20 gt 的脉冲都行；两次脉冲之间要等输出稳定。
+
+  - title: T 触发器（A/B 镜像堆叠）
+    folder: phase3/ab_t_flip_flop
+    task: configs/benchmarks/ab_t_flip_flop.yaml
+    what: 功能同上，相邻两片互为镜像，规范要求的另一种堆法。
+
+  - title: 16 档存储
+    folder: phase3/hex_memory
+    task: configs/benchmarks/hex_memory.yaml
+    what: 记住 0–15 的信号强度。WE 来一个 10–20 gt 的脉冲时存下 D，写入期间 D 不能变。
+
+  - title: 加减积分器
+    folder: phase4/analog_updown_integrator
+    task: configs/benchmarks/analog_updown_integrator.yaml
+    what: 按住 UP 就每 4 gt 加一，按住 DN 就每 4 gt 减一，到 0 和 15 封顶，同时按住不变。
+
+  - title: 计数器的一位
+    folder: phase4/ripple_counter_slice
+    task: configs/benchmarks/ripple_counter_slice.yaml
+    what: 一片是一位，串成 n 片就是 n 位二进制计数器。
+    note: |
+      可以一直串下去，越往后的位翻得越慢。`_x4` 就是一个完整的 4 位计数器：36 格的往上数，48 格的倒着数。
+
+  - title: 全加器
+    folder: phase4/full_adder_slice
+    task: configs/benchmarks/full_adder_slice.yaml
+    what: 一片加一位，串起来就是多位加法器。`_x4` 是完整的 4 位加法器，两排拉杆是两个加数，灯显示和。
+    note: |
+      **能串多长？** 位数一多，个别输入变化会让进位来回翻很多次，把远处的火把短暂烧断，之后约 100 gt（5 秒）内结果可能是错的。
+      算过所有输入和所有先后顺序，保证不会烧断的长度是：80、105、180 格的三种最多 7 位，150 格的最多 4 位。再长大多数时候也对，
+      但不保证：在官方服务端上，150 格的接 5 位、180 格的接 8 位、80 和 105 格的接 9 位时烧断过，其中 150 格（6 位起）和
+      180 格（8 位）还见过算错的和。
+
+      **选哪个？** 先看 80 格的：最小，也不比别的慢。它的弱点是“和”的信号很弱：三个输入全开时强度只有 2，后面只能再接一格红石粉，
+      要接远就紧挨着放一个中继器（多 2 gt）。105 格的那种“和”至少有 5，180 和 150 格的至少有 11。进位都不弱。
+
+game_tests_intro: |
+  用另外写的测试程序，在没有改动过的官方服务端里用命令摆放和切换，单片和堆叠都测，每种电路换多个位置和朝向。没有用 Litematica 粘贴，
+  也没有手拉拉杆。方块改过一格，旧的记录就不再算数，上面的表会自动变回“还没测”。
+
+game_tests:
+  - date: 2026-12-25
+    commit: "80864e2"
+    versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
+    circuits: 3136
+    checks: 310070
+    wrong: 0
+    # 这一次还测了当时的异或门和双轨半加器，它们后来改过，所以不列
+    designs:
+      half_adder_v48_t6_n9: "72d039e043d8"
+      half_adder_v50_t6_n7: "f06c32aafbcc"
+      half_adder_v56_t6_n5: "7460c209d124"
+      t_flip_flop_v36_t8_n5: "d697335f4d8b"
+      t_flip_flop_v45_t8_n5: "febad3775924"
+      ab_t_flip_flop_v36_t10_n5: "3ff14fe099ae"
+      ab_t_flip_flop_v48_t8_n5: "c7d0f09e24ad"
+      hex_memory_v48_t10_n4: "65c05086e748"
+      analog_updown_integrator_v60_t4_n4: "25835c29e837"
+      analog_updown_integrator_v45_t6_n5: "7f00732b01d4"
+      ripple_counter_slice_v36_t8_n5: "d6ff1c0f6c55"
+      ripple_counter_slice_v48_t4_n5: "3309745e2c50"
+      full_adder_slice_v180_t8_n6: "77e82e6c51b8"
+      full_adder_slice_v150_t10_n6: "3102fedebb2c"
+  - date: 2026-12-25
+    commit: "ae6131d"
+    versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
+    circuits: 960
+    checks: 67200
+    wrong: 0
+    designs:
+      xor_v32_t4_n5: "e4b9841a6a83"
+      half_adder_dual_rail_v36_t2_n3: "29ffecb9b190"
+  - date: 2026-12-25
+    commit: "6749d42"
+    versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
+    circuits: 640
+    checks: 120320
+    wrong: 0
+    designs:
+      full_adder_slice_v80_t8_n5: "0c556ac69d47"
+      full_adder_slice_v105_t8_n5: "6a033e3ae96b"
+  - date: 2026-12-26
+    commit: ""
+    versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
+    circuits: 480
+    checks: 48000
+    wrong: 0
+    designs:
+      t_flip_flop_v36_t4_n4: "bcb8e076f059"
+  - date: 2026-12-26
+    commit: ""
+    versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
+    circuits: 800
+    checks: 65280
+    wrong: 0
+    designs:
+      xor_v28_t2_n2: "5b636922ffdb"
+  - date: 2026-12-27
+    commit: ""
+    versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
+    circuits: 1280
+    checks: 103680
+    wrong: 0
+    designs:
+      xor_v24_t4_n2: "f2dc5f2cb453"
+      half_adder_dual_rail_v18_t2_n3: "a4cb1787eb93"
+  - date: 2026-12-27
+    commit: ""
+    versions: ["1.20.1", "1.20.4", "1.21.1", "1.21.4", "1.21.11"]
+    circuits: 800
+    checks: 130560
+    wrong: 0
+    designs:
+      half_adder_v36_t4_n3: "01170f0afd4a"

@@ -11,7 +11,7 @@ import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ..core.circuit import Circuit
 from ..core.spec import REPO_ROOT, PortSpec
@@ -41,6 +41,11 @@ class InPort:
     name: str
     cells: Sequence[Coord] | None = None
     analog: bool = False
+    #: may also be a solid block that dust ("weak") or a repeater ("strong") from outside points at (exact placement
+    #: only)
+    on_blocks: Literal["", "weak", "strong"] = ""
+    #: the wire at the port may carry other signals as well (exact placement only; the others are checked afterwards)
+    mixed: bool = False
 
 
 @dataclass

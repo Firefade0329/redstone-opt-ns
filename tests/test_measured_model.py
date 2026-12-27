@@ -9,11 +9,12 @@ from measured_model import Cell, World
 
 from src.core import AIR, BlockType, Circuit, PortSpec, block
 from src.core.spec import CircuitSpec
-from src.core.types import TIMED, Coord
+from src.core.types import TIMED, Coord, Direction, offset_coord
 from src.meta_agent.task import Task, TruthTask
 from src.physics.rules import placement_problems
 from src.physics.simulator import StaticRedstoneSimulator
 from src.solver.anneal import Found
+from src.verifier.access import port_access
 
 T = BlockType
 SHUFFLES = 5
@@ -146,12 +147,26 @@ def drive(circuit, ins, outs, start, waves, tie):
         yield {p.name: w.get(p.coord).value() for p in outs}
 
 
+def driven_on_dust(f):
+    """The measured model can only drive dust. An input that sits on a solid block gets the dust that points at it."""
+    m = f.circuit.metadata
+    blocks, ins = dict(f.circuit.blocks), []
+    for p in f.inputs:
+        if blocks[p.coord].block_type is not BlockType.DUST:
+            lead = port_access(f.circuit, f.inputs, f.outputs, tuple(m["dims"]), m["tiling"]).leads[p.name]
+            floor = offset_coord(lead.bridge, Direction.D)
+            blocks |= {c: b for c, b in lead.blocks.items() if c in (lead.bridge, floor)}
+            p = p.model_copy(update={"coord": lead.bridge, "drive_mode": "auto"})
+        ins.append(p)
+    return Found(Circuit(name=f.circuit.name, blocks=blocks, metadata=m), ins, f.outputs)
+
+
 @pytest.mark.parametrize("tie", [None, 1, 2])
 @pytest.mark.parametrize("path", DESIGNS, ids=lambda p: p.stem)
 def test_published_designs(path, tie):
     """Every design in ``results`` does its task in the measured model as well: four copies of its stack, each with
     its own inputs, or for linked slices a three-bit counter or adder."""
-    f = Found.load(path)
+    f = driven_on_dust(Found.load(path))
     task = Task.of(CircuitSpec.from_yaml(ROOT / "configs/benchmarks" / f"{f.circuit.name}.yaml"))
     tiling = f.circuit.metadata["tiling"]
     if task.link:

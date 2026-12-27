@@ -10,7 +10,12 @@
   "stack_file": "with levers and lamps",
   "stack_does": "up to 7 slices cannot burn out a torch, whatever the inputs and the update order (proved); signal strength where an output is on: S at least 2, CO at least 14",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 14,
+  "output_at_least": {
+   "S": 2,
+   "CO": 14
+  }
  },
  {
   "name": "full_adder_slice_v105_t8_n5",
@@ -23,7 +28,12 @@
   "stack_file": "with levers and lamps, none between the copies",
   "stack_does": "up to 7 slices cannot burn out a torch, whatever the inputs and the update order (proved); signal strength where an output is on: S at least 5, CO at least 11",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 15,
+  "output_at_least": {
+   "S": 5,
+   "CO": 11
+  }
  },
  {
   "name": "full_adder_slice_v180_t8_n6",
@@ -36,7 +46,12 @@
   "stack_file": "with levers and lamps, none between the copies",
   "stack_does": "up to 7 slices cannot burn out a torch, whatever the inputs and the update order (proved); signal strength where an output is on: S at least 11, CO at least 15",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 14,
+  "output_at_least": {
+   "S": 11,
+   "CO": 15
+  }
  },
  {
   "name": "full_adder_slice_v150_t10_n6",
@@ -49,6 +64,11 @@
   "stack_file": "with levers and lamps",
   "stack_does": "up to 4 slices cannot burn out a torch, whatever the inputs and the update order (proved); signal strength where an output is on: S at least 12, CO at least 11",
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 7,
+  "output_at_least": {
+   "S": 12,
+   "CO": 11
+  }
  }
 ]

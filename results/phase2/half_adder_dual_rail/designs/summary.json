@@ -1,13 +1,18 @@
 [
  {
-  "name": "half_adder_dual_rail_v36_t2_n3",
-  "stack_volume": 36,
+  "name": "half_adder_dual_rail_v18_t2_n3",
+  "stack_volume": 18,
   "max_latency_gt": 2,
   "component_count": 3,
   "stacking": "free-standing",
-  "provenance": "CP-SAT from an empty box",
+  "provenance": "CP-SAT from an empty box, network from scratch",
   "testbench": true,
   "z3": "proved",
-  "search": "proved"
+  "search": "proved",
+  "input_at_least": 1,
+  "output_at_least": {
+   "S": 15,
+   "C": 15
+  }
  }
 ]

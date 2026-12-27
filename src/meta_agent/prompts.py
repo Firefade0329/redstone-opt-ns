@@ -62,7 +62,8 @@ Answer with one JSON object in a ```json block, and with a ```sketch block if th
  "tiling": {"kind": "shift", "pitch": 3, "dy": 0, "dz": 0}, "max_latency_gt": 10}
 ```
 
-Keys: action, why, seconds, parts, box, tiling (kind none, shift, mirror_x or mirror_z), max_latency_gt (use only
+Keys: action, why, seconds, parts, box, tiling (kind none, shift, mirror_x, mirror_z or turn; with "axis": "y" the
+slices stand on top of each other, "pitch" is their height and "turn" may use half of it), max_latency_gt (use only
 networks at least this fast), design. Leave out what does not apply. A sketch without holes is tested and goes
 straight into the pool of known networks."""
 
