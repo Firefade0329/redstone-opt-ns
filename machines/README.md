@@ -7,7 +7,8 @@
 
 | 文件夹 | 是什么 | 哪个版本 |
 |---|---|---|
-| [java/hex_adder_2high](java/hex_adder_2high/README.md) | 十六进制加法器，2 格高，每位 60 格 | Java 版 |
+| [java/hex_adder_2high_54](java/hex_adder_2high_54/README.md) | 十六进制加法器，2 格高，每位 54 格 | Java 版 |
+| [java/hex_adder_2high](java/hex_adder_2high/README.md) | 同上，每位 60 格的旧版，延迟少 2 gt。接法不一样 | Java 版 |
 | [bedrock/divider_12rt_11rt](bedrock/divider_12rt_11rt/README.md) | 两台模拟除法器，转一圈 1.2 秒和 1.1 秒 | **基岩版** |
 | [bedrock/divider_6rt](bedrock/divider_6rt/README.md) | 模拟除法器，转一圈 0.6 秒，数字范围更大 | **基岩版** |
 
